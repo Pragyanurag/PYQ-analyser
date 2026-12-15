@@ -1,5 +1,7 @@
 // analyzer.js — Drop-in 4-step adapter for the upgraded analyse-pyq Edge Function
 (function (global) {
+  const DEFAULT_ENDPOINT = 'https://tzfqejwymvqzevuwzxrk.supabase.co/functions/v1/analyse-pyq';
+
   async function callFn(endpoint, anonKey, action, payload) {
     const res = await fetch(endpoint, {
       method: 'POST',
@@ -24,46 +26,72 @@
     return 'TOPPER_95';
   }
 
-  function findCredentials(config = {}) {
-    let endpoint = config.endpoint || config.url || config.functionUrl || config.supabaseUrl || '';
-    let anonKey = config.anonKey || config.key || config.supabaseKey || '';
+  function extractFromBlob(blob, found) {
+    if (!blob || typeof blob !== 'string') return;
+    if (!found.endpoint) {
+      const urlMatch = blob.match(/https:\/\/[a-z0-9-]+\.supabase\.co\/functions\/v1\/[a-zA-Z0-9_-]+/);
+      if (urlMatch) found.endpoint = urlMatch[0];
+    }
+    if (!found.anonKey) {
+      const keyMatch = blob.match(/(?:eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|sb_publishable_[A-Za-z0-9_-]+)/);
+      if (keyMatch) found.anonKey = keyMatch[0];
+    }
+  }
 
-    // 1. Auto-detect from any localStorage key
-    if (!endpoint || !anonKey) {
-      for (let i = 0; i < localStorage.length; i++) {
-        const val = (localStorage.getItem(localStorage.key(i)) || '').trim();
-        if (!endpoint && val.includes('/functions/v1/')) endpoint = val;
-        if (!anonKey && val.startsWith('eyJ')) anonKey = val;
+  function findCredentials(args) {
+    const found = { endpoint: '', anonKey: '' };
+
+    // 1. Check arguments passed to PYQAnalyzer.analyze(...)
+    for (const arg of args) {
+      if (typeof arg === 'string') extractFromBlob(arg, found);
+      else if (arg && typeof arg === 'object') extractFromBlob(JSON.stringify(arg), found);
+    }
+
+    // 2. Scan localStorage & sessionStorage (handles plain strings and JSON objects)
+    for (const store of [localStorage, sessionStorage]) {
+      for (let i = 0; i < store.length; i++) {
+        const val = store.getItem(store.key(i)) || '';
+        extractFromBlob(val, found);
       }
     }
 
-    // 2. Fallback: read directly from the input boxes on the page
-    if (!endpoint || !anonKey) {
-      document.querySelectorAll('input').forEach((inp) => {
-        const val = (inp.value || '').trim();
-        if (!endpoint && val.includes('/functions/v1/')) endpoint = val;
-        if (!anonKey && val.startsWith('eyJ')) anonKey = val;
-      });
+    // 3. Scan input boxes on the page
+    document.querySelectorAll('input').forEach((inp) => {
+      const val = (inp.value || '').trim();
+      extractFromBlob(val, found);
+      const hint = `${inp.id} ${inp.name} ${inp.placeholder}`.toLowerCase();
+      if (!found.anonKey && (hint.includes('anon') || hint.includes('key')) && val.length > 25) {
+        found.anonKey = val;
+      }
+    });
+
+    // 4. Fallback to your project's Edge Function URL if only the key was found
+    if (!found.endpoint) {
+      found.endpoint = DEFAULT_ENDPOINT;
     }
 
-    return { endpoint, anonKey };
+    // 5. Last-resort prompt if storage was cleared on the new Vercel domain
+    if (!found.anonKey) {
+      const entered = window.prompt('Paste your Supabase Anon Public Key (eyJ... or sb_publishable_...):');
+      if (entered && entered.trim()) {
+        found.anonKey = entered.trim();
+        localStorage.setItem('pyq_anon_key_backup', found.anonKey);
+      }
+    }
+
+    return found;
   }
 
-  async function analyze(papers, configOrProgress = {}, maybeProgress) {
-    let config = {};
+  async function analyze(papers, ...args) {
     let onProgress = () => {};
-
-    if (typeof configOrProgress === 'function') {
-      onProgress = configOrProgress;
-    } else if (configOrProgress && typeof configOrProgress === 'object') {
-      config = configOrProgress;
-      if (typeof maybeProgress === 'function') onProgress = maybeProgress;
+    for (const arg of args) {
+      if (typeof arg === 'function') onProgress = arg;
     }
 
-    const { endpoint, anonKey } = findCredentials(config);
+    const { endpoint, anonKey } = findCredentials(args);
 
     if (!endpoint || !anonKey) {
-      throw new Error('Missing Supabase URL or Anon Key. Paste both in Supabase Config and click Save Connection.');
+      throw new Error('Missing Supabase Anon Key. Paste it in Supabase Config and click Save Connection.');
     }
     if (!Array.isArray(papers) || papers.length === 0) {
       throw new Error('No papers found in the Vault to analyze.');
@@ -76,7 +104,7 @@
     const { cached = [] } = await callFn(endpoint, anonKey, 'check', { sha256s });
     const cachedSet = new Set(cached);
 
-    // 2. Extract uncached papers ONE BY ONE (prevents 546 WORKER_RESOURCE_LIMIT)
+    // 2. Extract uncached papers ONE BY ONE
     const readyHashes = [...cachedSet];
     const failures = [];
 
