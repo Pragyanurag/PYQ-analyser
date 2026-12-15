@@ -24,20 +24,46 @@
     return 'TOPPER_95';
   }
 
-  async function analyze(papers, config = {}, onProgress = () => {}) {
-    const endpoint =
-      config.endpoint ||
-      config.url ||
-      localStorage.getItem('supabase_function_url') ||
-      localStorage.getItem('pyq_supabase_url');
-    const anonKey =
-      config.anonKey ||
-      config.key ||
-      localStorage.getItem('supabase_anon_key') ||
-      localStorage.getItem('pyq_supabase_key');
+  function findCredentials(config = {}) {
+    let endpoint = config.endpoint || config.url || config.functionUrl || config.supabaseUrl || '';
+    let anonKey = config.anonKey || config.key || config.supabaseKey || '';
+
+    // 1. Auto-detect from any localStorage key
+    if (!endpoint || !anonKey) {
+      for (let i = 0; i < localStorage.length; i++) {
+        const val = (localStorage.getItem(localStorage.key(i)) || '').trim();
+        if (!endpoint && val.includes('/functions/v1/')) endpoint = val;
+        if (!anonKey && val.startsWith('eyJ')) anonKey = val;
+      }
+    }
+
+    // 2. Fallback: read directly from the input boxes on the page
+    if (!endpoint || !anonKey) {
+      document.querySelectorAll('input').forEach((inp) => {
+        const val = (inp.value || '').trim();
+        if (!endpoint && val.includes('/functions/v1/')) endpoint = val;
+        if (!anonKey && val.startsWith('eyJ')) anonKey = val;
+      });
+    }
+
+    return { endpoint, anonKey };
+  }
+
+  async function analyze(papers, configOrProgress = {}, maybeProgress) {
+    let config = {};
+    let onProgress = () => {};
+
+    if (typeof configOrProgress === 'function') {
+      onProgress = configOrProgress;
+    } else if (configOrProgress && typeof configOrProgress === 'object') {
+      config = configOrProgress;
+      if (typeof maybeProgress === 'function') onProgress = maybeProgress;
+    }
+
+    const { endpoint, anonKey } = findCredentials(config);
 
     if (!endpoint || !anonKey) {
-      throw new Error('Missing Supabase URL or Anon Key. Open ⚙️ Supabase Config first.');
+      throw new Error('Missing Supabase URL or Anon Key. Paste both in Supabase Config and click Save Connection.');
     }
     if (!Array.isArray(papers) || papers.length === 0) {
       throw new Error('No papers found in the Vault to analyze.');
@@ -172,7 +198,6 @@
     };
   }
 
-  // Expose globally with aliases so index.html works regardless of method name
   global.PYQAnalyzer = {
     analyze,
     analyzeBatch: analyze,
