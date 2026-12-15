@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Universal PYQ Analyzer &amp; PDF Vault</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Mozilla PDF.js -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <!-- JSZip for .zip archives -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <!-- KaTeX for Math/Science Formulas -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css" />
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+  <script>
+    pdfjsLib.GlobalWorkerOptions.workerSrc =
+      'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  </script>
+  <style>
+    @media print {
+      body { background: #ffffff !important; color: #000000 !important; }
+      .no-print { display: none !important; }
+      .print-card {
+        background: #ffffff !important;
+        color: #111827 !important;
+        border: 1px solid #d1d5db !important;
+        break-inside: avoid;
+        margin-bottom: 14px;
+      }
+      .print-text-dark { color: #111827 !important; }
+      .print-muted { color: #4b5563 !important; }
+      .answer-drawer { display: block !important; }
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans antialiased">
+
+  <!-- Top Header -->
+  <header class="no-print border-b border-slate-800 bg-slate-900/85 backdrop-blur sticky top-0 z-30">
+    <div class="max-w-6xl mx-auto px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <span class="text-[11px] font-semibold uppercase tracking-wider text-indigo-400">
+          Universal Student Learning Portal • Module 1
+        </span>
+        <h1 class="text-lg sm:text-xl font-bold text-white">
+          Universal PYQ Analyzer &amp; PDF Vault
+        </h1>
+      </div>
+      <div class="flex items-center gap-2.5">
+        <button
+          id="toggleConfigBtn"
+          class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 transition"
+        >
+          ⚙️ Supabase Config
+        </button>
+        <span id="vaultCountBadge" class="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+          0 PDFs in Vault
+        </span>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-6xl mx-auto px-4 py-6 space-y-8">
+
+    <!-- Step 2 Connection Config Card -->
+    <section id="configPanel" class="no-print bg-slate-900 border border-indigo-500/30 rounded-2xl p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <div>
+          <h2 class="text-sm font-bold text-white">Connect Your Supabase Backend (Saved in Browser)</h2>
+          <p class="text-xs text-slate-400">Paste the two values you copied from Supabase once—they stay saved locally.</p>
+        </div>
+        <span id="configStatusBadge" class="text-xs px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-300">
+          Not Connected Yet
+        </span>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">1. Edge Function URL (ends with /analyze-pyq)</label>
+          <input
+            type="text"
+            id="edgeUrlInput"
+            placeholder="https://xxxx.supabase.co/functions/v1/analyze-pyq"
+            class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-indigo-500"
+          />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">2. Supabase Anon Public Key (eyJhbGci...)</label>
+          <input
+            type="password"
+            id="anonKeyInput"
+            placeholder="Paste your anon public key here"
+            class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-indigo-500"
+          />
+        </div>
+      </div>
+
+      <div class="flex items-center justify-end gap-2">
+        <button
+          id="saveConfigBtn"
+          class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white transition"
+        >
+          Save Connection
+        </button>
+      </div>
+    </section>
+
+    <!-- Bulk Dropzone -->
+    <section class="no-print">
+      <div
+        id="dropZone"
+        class="border-2 border-dashed border-slate-700 hover:border-indigo-500 bg-slate-900/60 rounded-2xl p-7 sm:p-10 text-center transition cursor-pointer"
+      >
+        <input
+          type="file"
+          id="fileInput"
+          accept=".pdf,.zip,application/pdf,application/zip"
+          multiple
+          class="hidden"
+        />
+        <h2 class="text-base sm:text-lg font-semibold text-white">
+          Drop Past Question Paper PDFs or a ZIP Archive Here
+        </h2>
+        <p class="text-xs sm:text-sm text-slate-400 mt-1.5 max-w-xl mx-auto">
+          Supports up to 20 PDFs or a single <code class="text-indigo-300">.zip</code> pack. Client-side text extraction + SHA-256 fingerprinting runs automatically.
+        </p>
+        <button
+          type="button"
+          id="browseBtn"
+          class="mt-4 px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs sm:text-sm font-semibold text-white transition"
+        >
+          Select PDFs or ZIP File
+        </button>
+      </div>
+
+      <!-- Progress Bar -->
+      <div id="progressContainer" class="hidden mt-4 bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <div class="flex justify-between text-xs text-slate-300 mb-2">
+          <span id="progressLabel">Processing...</span>
+          <span id="progressPercent">0%</span>
+        </div>
+        <div class="w-full bg-slate-800 rounded-full h-2 overflow-hidden">
+          <div id="progressBar" class="bg-indigo-500 h-2 rounded-full transition-all duration-200" style="width: 0%"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Stored Universal Vault -->
+    <section class="no-print space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 class="text-sm sm:text-base font-semibold text-white">Universal PDF Vault</h3>
+          <p class="text-xs text-slate-400">Stored in IndexedDB — shared across PYQ Analyzer, Notes, Quiz &amp; Flashcards.</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <button
+            id="clearVaultBtn"
+            class="hidden px-3 py-2 rounded-xl border border-slate-700 hover:border-rose-500/50 hover:text-rose-300 text-xs font-medium text-slate-300 transition"
+          >
+            Clear All
+          </button>
+          <button
+            id="runAnalysisBtn"
+            disabled
+            class="px-4 py-2 rounded-xl bg-emerald-600 disabled:bg-slate-800 disabled:text-slate-500 hover:bg-emerald-500 text-xs sm:text-sm font-semibold text-white transition"
+          >
+            Analyze All Papers with AI →
+          </button>
+        </div>
+      </div>
+
+      <div id="vaultList" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
+    </section>
+
+    <!-- AI Analysis Loading Banner -->
+    <div id="aiLoadingBanner" class="hidden no-print bg-indigo-950/50 border border-indigo-500/40 rounded-2xl p-5 flex items-center gap-4">
+      <div class="w-6 h-6 border-2 border-indigo-400 border-t-transparent rounded-full animate-spin shrink-0"></div>
+      <div>
+        <p id="aiLoadingText" class="text-sm font-semibold text-white">Checking Supabase SHA-256 cache &amp; clustering questions...</p>
+        <p class="text-xs text-indigo-300 mt-0.5">Uncached papers are parsed once and saved globally for instant future runs.</p>
+      </div>
+    </div>
+
+    <!-- RESULTS DASHBOARD -->
+    <section id="resultsSection" class="hidden space-y-6 pt-4 border-t border-slate-800">
+
+      <!-- Batch Summary & Dual PDF Export -->
+      <div class="flex flex-wrap items-center justify-between gap-4 bg-slate-900 border border-slate-800 rounded-2xl p-5">
+        <div>
+          <span id="batchBoardBadge" class="text-xs font-semibold text-indigo-400 uppercase tracking-wide">Detected Board</span>
+          <h2 id="batchTitle" class="text-lg sm:text-xl font-bold text-white mt-0.5">Subject PYQ Intelligence</h2>
+          <p id="batchYearsText" class="text-xs text-slate-400 mt-1">Years Analyzed: —</p>
+        </div>
+        <div class="no-print flex flex-wrap gap-2">
+          <button
+            id="exportStudyGuideBtn"
+            class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white transition"
+          >
+            📄 Export Filtered Study Guide PDF
+          </button>
+          <button
+            id="exportMockPaperBtn"
+            class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 transition"
+          >
+            📝 Export Predicted Mock Paper
+          </button>
+        </div>
+      </div>
+
+      <!-- Chapter ROI Bar -->
+      <div id="chapterRoiCard" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-sm font-bold text-white">📊 Chapter ROI Weightage</h3>
+          <span id="top3RoiSummary" class="text-xs font-semibold text-emerald-400"></span>
+        </div>
+        <div id="chapterRoiBars" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5"></div>
+      </div>
+
+      <!-- One-Click Filter Bar -->
+      <div class="no-print bg-slate-900/70 border border-slate-800 rounded-2xl p-4 space-y-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-xs font-semibold text-slate-400 mr-1">Target Score Mode:</span>
+          <button data-tier="ALL" class="tier-btn px-3 py-1 rounded-lg text-xs font-semibold bg-indigo-600 text-white">All Questions</button>
+          <button data-tier="PASS_40" class="tier-btn px-3 py-1 rounded-lg text-xs font-medium bg-slate-800 text-slate-300 hover:bg-slate-700">🎯 Pass 40+ Survival</button>
+          <button data-tier="DISTINCTION_80" class="tier-btn px-3 py-1 rounded-lg text-xs font-medium bg-slate-800 text-slate-300 hover:bg-slate-700">🚀 Distinction 80+</button>
+          <button data-tier="TOPPER_95" class="tier-btn px-3 py-1 rounded-lg text-xs font-medium bg-slate-800 text-slate-300 hover:bg-slate-700">👑 Topper 95+</button>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-3">
+          <select id="chapterFilter" class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-200">
+            <option value="ALL">All Chapters</option>
+          </select>
+
+          <select id="freqFilter" class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-200">
+            <option value="1">All Frequencies (1x+)</option>
+            <option value="2">Repeated 2+ Times</option>
+            <option value="3">🔥 Repeated 3+ Times</option>
+          </select>
+
+          <span id="visibleCountLabel" class="text-xs text-slate-400 ml-auto">Showing 0 clusters</span>
+        </div>
+      </div>
+
+      <!-- Clustered Questions Container -->
+      <div id="clustersContainer" class="space-y-4"></div>
+
+    </section>
+  </main>
+
+  <script src="vault.js"></script>
+  <script src="analyzer.js"></script>
+  <script>
+    // --- Config Management ---
+    const configPanel = document.getElementById('configPanel');
+    const toggleConfigBtn = document.getElementById('toggleConfigBtn');
+    const edgeUrlInput = document.getElementById('edgeUrlInput');
+    const anonKeyInput = document.getElementById('anonKeyInput');
+    const saveConfigBtn = document.getElementById('saveConfigBtn');
+    const configStatusBadge = document.getElementById('configStatusBadge');
+
+    function loadConfig() {
+      const url = localStorage.getItem('pyq_edge_url') || '';
+      const key = localStorage.getItem('pyq_anon_key') || '';
+      edgeUrlInput.value = url;
+      anonKeyInput.value = key;
+      if (url && key) {
+        configStatusBadge.textContent = '✓ Connected';
+        configStatusBadge.className = 'text-xs px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300';
+        configPanel.classList.add('hidden');
+      }
+      return { supabaseEdgeUrl: url, supabaseAnonKey: key };
+    }
+
+    saveConfigBtn.addEventListener('click', () => {
+      const url = edgeUrlInput.value.trim();
+      const key = anonKeyInput.value.trim();
+      if (!url || !key) {
+        alert('Please enter both your Edge Function URL and Anon Key.');
+        return;
+      }
+      localStorage.setItem('pyq_edge_url', url);
+      localStorage.setItem('pyq_anon_key', key);
+      loadConfig();
+    });
+
+    toggleConfigBtn.addEventListener('click', () => {
+      configPanel.classList.toggle('hidden');
+    });
+
+    // --- Vault & Dropzone ---
+    const dropZone = document.getElementById('dropZone');
+    const fileInput = document.getElementById('fileInput');
+    const browseBtn = document.getElementById('browseBtn');
+    const vaultList = document.getElementById('vaultList');
+    const vaultCountBadge = document.getElementById('vaultCountBadge');
+    const progressContainer = document.getElementById('progressContainer');
+    const progressLabel = document.getElementById('progressLabel');
+    const progressPercent = document.getElementById('progressPercent');
+    const progressBar = document.getElementById('progressBar');
+    const runAnalysisBtn = document.getElementById('runAnalysisBtn');
+    const clearVaultBtn = document.getElementById('clearVaultBtn');
+
+    browseBtn.addEventListener('click', (e) => { e.stopPropagation(); fileInput.click(); });
+    dropZone.addEventListener('click', () => fileInput.click());
+    dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('border-indigo-500'); });
+    dropZone.addEventListener('dragleave', () => dropZone.classList.remove('border-indigo-500'));
+    dropZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropZone.classList.remove('border-indigo-500');
+      handleFiles(e.dataTransfer.files);
+    });
+    fileInput.addEventListener('change', (e) => handleFiles(e.target.files));
+
+    async function expandFilesAndZips(rawFiles) {
+      const extractedPdfs = [];
+      for (const file of Array.from(rawFiles)) {
+        const lower = file.name.toLowerCase();
+        if (lower.endsWith('.pdf') || file.type === 'application/pdf') {
+          extractedPdfs.push(file);
+        } else if (lower.endsWith('.zip') || file.type.includes('zip')) {
+          progressLabel.textContent = `Unpacking ZIP: ${file.name}...`;
+          const zip = await JSZip.loadAsync(file);
+          for (const [path, entry] of Object.entries(zip.files)) {
+            if (entry.dir || path.includes('__MACOSX') || path.split('/').pop().startsWith('.')) continue;
+            if (path.toLowerCase().endsWith('.pdf')) {
+              const blob = await entry.async('blob');
+              extractedPdfs.push(new File([blob], path.split('/').pop(), { type: 'application/pdf' }));
+            }
+          }
+        }
+      }
+      return extractedPdfs;
+    }
+
+    async function handleFiles(fileList) {
+      if (!fileList || !fileList.length) return;
+      progressContainer.classList.remove('hidden');
+      const pdfs = await expandFilesAndZips(fileList);
+      if (!pdfs.length) {
+        alert('No PDFs found.');
+        progressContainer.classList.add('hidden');
+        return;
+      }
+      if (pdfs.length > 20) {
+        alert('Maximum 20 PDFs per batch.');
+        progressContainer.classList.add('hidden');
+        return;
+      }
+      for (let i = 0; i < pdfs.length; i++) {
+        const pct = Math.round(((i + 1) / pdfs.length) * 100);
+        progressLabel.textContent = `Extracting (${i + 1}/${pdfs.length}): ${pdfs[i].name}`;
+        progressPercent.textContent = `${pct}%`;
+        progressBar.style.width = `${pct}%`;
+        await UniversalVault.ingestFile(pdfs[i], 'PYQ');
+      }
+      setTimeout(() => progressContainer.classList.add('hidden'), 500);
+      fileInput.value = '';
+      await renderVault();
+    }
+
+    async function renderVault() {
+      const docs = await UniversalVault.getAllDocuments('PYQ');
+      vaultCountBadge.textContent = `${docs.length} PDF${docs.length === 1 ? '' : 's'} in Vault`;
+      runAnalysisBtn.disabled = docs.length === 0;
+      clearVaultBtn.classList.toggle('hidden', docs.length === 0);
+
+      if (!docs.length) {
+        vaultList.innerHTML = `<div class="col-span-full text-center py-8 border border-slate-800 rounded-xl text-xs text-slate-500">No PDFs in Vault yet.</div>`;
+        return;
+      }
+
+      vaultList.innerHTML = docs.map((doc) => `
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-3.5 flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <p class="text-xs sm:text-sm font-semibold text-white truncate">${doc.fileName}</p>
+            <p class="text-[11px] text-slate-400 mt-0.5">${doc.totalPages}p • ${doc.charCount.toLocaleString()} chars • SHA: ${doc.sha256.slice(0, 10)}...</p>
+          </div>
+          <button onclick="removeDoc('${doc.sha256}')" class="text-xs text-slate-500 hover:text-rose-400 px-2 py-1">✕</button>
+        </div>
+      `).join('');
+    }
+
+    async function removeDoc(sha256) {
+      await UniversalVault.deleteDocument(sha256);
+      await renderVault();
+    }
+
+    clearVaultBtn.addEventListener('click', async () => {
+      const docs = await UniversalVault.getAllDocuments('PYQ');
+      for (const d of docs) await UniversalVault.deleteDocument(d.sha256);
+      await renderVault();
+    });
+
+    // --- Analysis Runner & Dashboard ---
+    let currentAnalysis = null;
+    let activeTier = 'ALL';
+
+    const aiLoadingBanner = document.getElementById('aiLoadingBanner');
+    const aiLoadingText = document.getElementById('aiLoadingText');
+    const resultsSection = document.getElementById('resultsSection');
+
+    runAnalysisBtn.addEventListener('click', async () => {
+      const cfg = loadConfig();
+      if (!cfg.supabaseEdgeUrl || !cfg.supabaseAnonKey) {
+        configPanel.classList.remove('hidden');
+        alert('Please paste your Supabase Edge Function URL and Anon Key first.');
+        return;
+      }
+
+      const docs = await UniversalVault.getAllDocuments('PYQ');
+      if (!docs.length) return;
+
+      runAnalysisBtn.disabled = true;
+      aiLoadingBanner.classList.remove('hidden');
+
+      try {
+        currentAnalysis = await PYQAnalyzer.analyzeBatch(docs, cfg, (msg) => {
+          aiLoadingText.textContent = msg;
+        });
+        renderDashboard(currentAnalysis);
+      } catch (err) {
+        console.error(err);
+        alert(`Analysis Error: ${err.message}`);
+      } finally {
+        aiLoadingBanner.classList.add('hidden');
+        runAnalysisBtn.disabled = false;
+      }
+    });
+
+    function renderDashboard(data) {
+      resultsSection.classList.remove('hidden');
+
+      const meta = data.batch_metadata || {};
+      document.getElementById('batchBoardBadge').textContent = meta.board_or_university || 'Detected Exam';
+      document.getElementById('batchTitle').textContent = `${meta.subject || 'Subject'} — PYQ Intelligence Report`;
+      document.getElementById('batchYearsText').textContent =
+        `Years Analyzed: ${(meta.years_analyzed || []).join(', ') || 'Multiple Years'} • ${data.question_clusters.length} Clustered Concepts`;
+
+      // Render Chapter ROI
+      const roiList = data.chapter_roi || [];
+      const top3Pct = roiList.slice(0, 3).reduce((acc, c) => acc + c.weightagePercent, 0);
+      document.getElementById('top3RoiSummary').textContent =
+        roiList.length ? `Top ${Math.min(3, roiList.length)} Chapters = ${top3Pct}% of Total Marks` : '';
+
+      document.getElementById('chapterRoiBars').innerHTML = roiList.map((c) => `
+        <div class="bg-slate-950 border border-slate-800 rounded-xl p-3">
+          <div class="flex justify-between text-xs mb-1.5">
+            <span class="font-medium text-slate-200 truncate pr-2">${c.chapter}</span>
+            <span class="font-bold text-indigo-400">${c.weightagePercent}% (${c.totalMarks}m)</span>
+          </div>
+          <div class="w-full bg-slate-800 rounded-full h-1.5">
+            <div class="bg-indigo-500 h-1.5 rounded-full" style="width: ${Math.min(100, c.weightagePercent)}%"></div>
+          </div>
+        </div>
+      `).join('');
+
+      // Populate Chapter Dropdown
+      const chapterFilter = document.getElementById('chapterFilter');
+      chapterFilter.innerHTML = `<option value="ALL">All Chapters</option>` +
+        roiList.map((c) => `<option value="${c.chapter}">${c.chapter} (${c.weightagePercent}%)</option>`).join('');
+
+      renderClusters();
+      resultsSection.scrollIntoView({ behavior: 'smooth' });
+    }
+
+    function renderClusters() {
+      if (!currentAnalysis) return;
+      const selectedChapter = document.getElementById('chapterFilter').value;
+      const minFreq = parseInt(document.getElementById('freqFilter').value, 10) || 1;
+
+      const filtered = (currentAnalysis.question_clusters || []).filter((c) => {
+        if (selectedChapter !== 'ALL' && c.chapter !== selectedChapter) return false;
+        if (c.frequency_count < minFreq) return false;
+        if (activeTier !== 'ALL') {
+          if (activeTier === 'PASS_40' && c.target_score_tier !== 'PASS_40') return false;
+          if (activeTier === 'DISTINCTION_80' && c.target_score_tier === 'TOPPER_95') return false;
+        }
+        return true;
+      });
+
+      document.getElementById('visibleCountLabel').textContent = `Showing ${filtered.length} concept cluster${filtered.length === 1 ? '' : 's'}`;
+
+      const container = document.getElementById('clustersContainer');
+      if (!filtered.length) {
+        container.innerHTML = `<div class="text-center py-8 bg-slate-900/40 border border-slate-800 rounded-2xl text-xs text-slate-400">No questions match this filter combination. Try switching back to "All Questions".</div>`;
+        return;
+      }
+
+      container.innerHTML = filtered.map((c, idx) => `
+        <article class="print-card bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+          <div class="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <div class="flex flex-wrap items-center gap-2 text-[11px] mb-1">
+                <span class="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 font-semibold">${c.chapter}</span>
+                <span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-bold">Asked ${c.frequency_count}x • ${c.typical_marks} Marks</span>
+                <span class="px-2 py-0.5 rounded border ${c.trend_radar?.colorClass || ''}">${c.trend_radar?.badge || ''}</span>
+              </div>
+              <h4 class="print-text-dark text-base font-bold text-white">${idx + 1}. ${c.master_topic}</h4>
+              <p class="print-muted text-xs text-slate-400 mt-0.5">Years: ${(c.years_asked || []).join(', ')}</p>
+            </div>
+          </div>
+
+          <!-- Twisted Variations -->
+          <div class="space-y-2">
+            <p class="text-xs font-semibold uppercase tracking-wider text-slate-400">How Examiners Asked / Twisted It:</p>
+            ${(c.twisted_variations || []).map((v) => `
+              <div class="bg-slate-950/80 border border-slate-800/90 rounded-xl p-3 text-xs text-slate-200 print-text-dark">
+                <span class="font-bold text-indigo-400">[${v.year} • ${v.marks}m]</span> ${v.exact_question}
+              </div>
+            `).join('')}
+          </div>
+
+          <!-- Examiner Trap -->
+          ${c.examiner_trap ? `
+            <div class="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3 text-xs text-amber-200 print-text-dark">
+              <strong>⚠️ Examiner Trap:</strong> ${c.examiner_trap}
+            </div>
+          ` : ''}
+
+          <!-- Toggleable Uncut Model Answer -->
+          <div>
+            <button
+              onclick="this.nextElementSibling.classList.toggle('hidden')"
+              class="no-print text-xs font-semibold text-indigo-400 hover:text-indigo-300"
+            >
+              Show / Hide Uncut Model Answer &amp; Marking Scheme ▾
+            </button>
+            <div class="answer-drawer hidden mt-2 bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-2 text-xs text-slate-200 print-text-dark">
+              ${c.model_answer?.key_formula_latex ? `<p class="text-indigo-300 font-semibold">Key Formula: $${c.model_answer.key_formula_latex}$</p>` : ''}
+              <ol class="list-decimal list-inside space-y-1.5">
+                ${(c.model_answer?.steps || []).map((step) => `<li>${step}</li>`).join('')}
+              </ol>
+              ${c.model_answer?.marking_scheme_breakdown ? `
+                <p class="text-[11px] text-emerald-400 pt-2 border-t border-slate-800">
+                  <strong>Marking Scheme:</strong> ${c.model_answer.marking_scheme_breakdown}
+                </p>
+              ` : ''}
+            </div>
+          </div>
+        </article>
+      `).join('');
+
+      if (window.renderMathInElement) {
+        renderMathInElement(container, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ]
+        });
+      }
+    }
+
+    // Filter listeners
+    document.querySelectorAll('.tier-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tier-btn').forEach((b) => {
+          b.className = 'tier-btn px-3 py-1 rounded-lg text-xs font-medium bg-slate-800 text-slate-300 hover:bg-slate-700';
+        });
+        btn.className = 'tier-btn px-3 py-1 rounded-lg text-xs font-semibold bg-indigo-600 text-white';
+        activeTier = btn.dataset.tier;
+        renderClusters();
+      });
+    });
+
+    document.getElementById('chapterFilter').addEventListener('change', renderClusters);
+    document.getElementById('freqFilter').addEventListener('change', renderClusters);
+
+    // Export 1: Filtered Study Guide PDF
+    document.getElementById('exportStudyGuideBtn').addEventListener('click', () => {
+      window.print();
+    });
+
+    // Export 2: Predicted Mock Paper (Clean Question-Only Print Window)
+    document.getElementById('exportMockPaperBtn').addEventListener('click', () => {
+      if (!currentAnalysis) return;
+      const meta = currentAnalysis.batch_metadata || {};
+      const topQuestions = (currentAnalysis.question_clusters || []).slice(0, 15);
+      const win = window.open('', '_blank');
+      win.document.write(`
+        <html><head><title>Predicted Mock Paper — ${meta.subject || ''}</title>
+        <style>body{font-family:Georgia,serif;max-width:800px;margin:30px auto;line-height:1.6;color:#111}h1,h2{text-align:center;margin:4px 0}.meta{display:flex;justify-content:space-between;border-top:2px solid #111;border-bottom:2px solid #111;padding:8px 0;margin:16px 0;font-weight:bold}.q{margin-bottom:14px}</style>
+        </head><body>
+        <h1>${meta.board_or_university || 'BOARD'} PREDICTED MOCK QUESTION PAPER</h1>
+        <h2>Subject: ${meta.subject || ''}</h2>
+        <div class="meta"><span>Time: 3 Hours</span><span>High-Probability PYQ Selection</span></div>
+        ${topQuestions.map((c, i) => {
+          const latestQ = (c.twisted_variations && c.twisted_variations[c.twisted_variations.length - 1]?.exact_question) || c.master_topic;
+          return `<div class="q"><strong>Q${i + 1}.</strong> ${latestQ} <span style="float:right"><strong>[${c.typical_marks} Marks]</strong></span></div>`;
+        }).join('')}
+        <script>window.onload=()=>window.print();<\/script>
+        </body></html>
+      `);
+      win.document.close();
+    });
+
+    // Initialize
+    loadConfig();
+    renderVault();
+  </script>
+</body>
+</html>
