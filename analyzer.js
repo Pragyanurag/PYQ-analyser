@@ -1,6 +1,6 @@
 // analyzer.js — Drop-in 4-step adapter for the upgraded analyse-pyq Edge Function
 (function (global) {
-  const DEFAULT_ENDPOINT = 'https://tzfqejwymvqzevuwzxrk.supabase.co/functions/v1/analyse-pyq';
+  const DEFAULT_ENDPOINT = '/api/analyse-pyq';
 
   async function callFn(endpoint, anonKey, action, payload) {
     const res = await fetch(endpoint, {
