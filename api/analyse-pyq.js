@@ -1,13 +1,11 @@
-// api/analyse-pyq.js — Vercel Serverless Function (Node.js)
-// Replaces Supabase Edge Functions to eliminate 546 WORKER_RESOURCE_LIMIT.
+// api/analyse-pyq.js — Vercel Serverless Function
+// Handles PYQ extraction, clustering, answer generation, Supabase caching,
+// and automatic Gemini -> Groq failover on 503/429/404 errors.
 
 const GEMINI_KEY = process.env.GEMINI_API_KEY;
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-
-const EXTRACT_MODEL = "gemini-3.5-flash-lite";
-const REASON_MODEL = "gemini-3.6-flash";
-const SHA_RE = /^[a-f0-9]{64}$/;
+const GROQ_KEY = process.env.GROQ_API_KEY;
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -16,430 +14,382 @@ class HttpError extends Error {
   }
 }
 
-// ---------- Gemini schemas ----------
-const extractSchema = {
-  type: "OBJECT",
+function setCors(res) {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+}
+
+function parseModelJson(raw) {
+  if (!raw || typeof raw !== "string") {
+    throw new HttpError(502, "Model returned empty response");
+  }
+  let cleaned = raw.trim();
+  if (cleaned.startsWith("```")) {
+    cleaned = cleaned.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
+  }
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const start = cleaned.indexOf("{");
+    const end = cleaned.lastIndexOf("}");
+    if (start !== -1 && end !== -1 && end > start) {
+      return JSON.parse(cleaned.slice(start, end + 1));
+    }
+    throw new HttpError(502, `Invalid JSON from model: ${cleaned.slice(0, 180)}`);
+  }
+}
+
+async function fetchWithRetry(url, options, maxRetries = 2) {
+  let lastRes = null;
+  let lastErr = null;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      const res = await fetch(url, options);
+      if (res.ok || (res.status !== 503 && res.status !== 429)) {
+        return res;
+      }
+      lastRes = res;
+      if (attempt < maxRetries) {
+        const delay = 1000 * Math.pow(2, attempt);
+        await new Promise((r) => setTimeout(r, delay));
+      }
+    } catch (err) {
+      lastErr = err;
+      if (attempt < maxRetries) {
+        await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+      }
+    }
+  }
+  if (lastRes) return lastRes;
+  throw lastErr || new HttpError(502, "Network request failed");
+}
+
+async function supabaseFetch(path, options = {}) {
+  if (!SUPABASE_URL || !SERVICE_KEY) {
+    throw new HttpError(500, "SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY not configured on Vercel");
+  }
+  const url = `${SUPABASE_URL.replace(/\/+$/, "")}${path}`;
+  const res = await fetch(url, {
+    ...options,
+    headers: {
+      apikey: SERVICE_KEY,
+      Authorization: `Bearer ${SERVICE_KEY}`,
+      "Content-Type": "application/json",
+      ...(options.headers || {}),
+    },
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new HttpError(500, `DB error (${res.status}): ${text.slice(0, 300)}`);
+  }
+  const text = await res.text();
+  return text ? JSON.parse(text) : null;
+}
+
+async function callGroq(prompt, schema) {
+  if (!GROQ_KEY) throw new HttpError(502, "GROQ_API_KEY not configured on Vercel");
+  const models = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"];
+  let lastErr = "Groq request failed";
+
+  for (const m of models) {
+    const res = await fetchWithRetry(
+      "[https://api.groq.com/openai/v1/chat/completions](https://api.groq.com/openai/v1/chat/completions)",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${GROQ_KEY}`,
+        },
+        body: JSON.stringify({
+          model: m,
+          messages: [
+            {
+              role: "system",
+              content: `Return ONLY valid JSON matching this schema: ${JSON.stringify(schema)}. No markdown, no extra text.`,
+            },
+            { role: "user", content: prompt },
+          ],
+          response_format: { type: "json_object" },
+          temperature: 0.2,
+        }),
+      },
+      2
+    );
+
+    if (!res.ok) {
+      lastErr = `Groq ${res.status} (${m}): ${(await res.text()).slice(0, 200)}`;
+      if (res.status === 503 || res.status === 429 || res.status === 404) continue;
+      throw new HttpError(502, lastErr);
+    }
+
+    const json = await res.json();
+    const content = json.choices?.[0]?.message?.content;
+    if (!content) throw new HttpError(502, `Empty Groq response (${m})`);
+    return { data: parseModelJson(content), truncated: false };
+  }
+
+  throw new HttpError(502, lastErr);
+}
+
+async function callGemini({ model, prompt, schema, maxOutputTokens = 8192, thinkingLevel = "low" }) {
+  if (!GEMINI_KEY && !GROQ_KEY) {
+    throw new HttpError(500, "Neither GEMINI_API_KEY nor GROQ_API_KEY is configured on Vercel");
+  }
+
+  let lastError = "Gemini request failed";
+
+  if (GEMINI_KEY) {
+    const modelsToTry = [
+      ...new Set([
+        model || "gemini-flash-lite-latest",
+        "gemini-3.5-flash-lite",
+        "gemini-3.6-flash",
+        "gemini-flash-lite-latest",
+      ]),
+    ];
+
+    for (const m of modelsToTry) {
+      const url = `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){m}:generateContent`;
+      const res = await fetchWithRetry(
+        url,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": GEMINI_KEY,
+          },
+          body: JSON.stringify({
+            contents: [{ role: "user", parts: [{ text: prompt }] }],
+            generationConfig: {
+              responseMimeType: "application/json",
+              responseSchema: schema,
+              temperature: 0.2,
+              maxOutputTokens,
+              thinkingConfig: { thinkingLevel },
+            },
+          }),
+        },
+        2
+      );
+
+      if (!res.ok) {
+        lastError = `Gemini ${res.status} (${m}): ${(await res.text()).slice(0, 200)}`;
+        if (res.status === 503 || res.status === 429 || res.status === 404) continue;
+        throw new HttpError(502, lastError);
+      }
+
+      const json = await res.json();
+      const cand = json.candidates?.[0];
+      if (cand?.finishReason === "MAX_TOKENS") return { data: null, truncated: true };
+
+      const text = (cand?.content?.parts ?? [])
+        .filter((p) => !p.thought)
+        .map((p) => p.text ?? "")
+        .join("");
+      if (!text) {
+        throw new HttpError(502, `Empty Gemini response (finishReason=${cand?.finishReason})`);
+      }
+      return { data: parseModelJson(text), truncated: false };
+    }
+  }
+
+  // All Gemini models hit 503/429/404 -> automatically fall back to Groq
+  if (GROQ_KEY) {
+    console.warn(`Gemini unavailable (${lastError}), falling back to Groq...`);
+    return await callGroq(prompt, schema);
+  }
+
+  throw new HttpError(502, lastError);
+}
+
+// ---------- Schemas ----------
+const EXTRACT_SCHEMA = {
+  type: "object",
   properties: {
     paper: {
-      type: "OBJECT",
+      type: "object",
       properties: {
-        subject: { type: "STRING", nullable: true },
-        board_or_university: { type: "STRING", nullable: true },
-        exam_year: { type: "INTEGER", nullable: true },
+        subject: { type: "string" },
+        exam_year: { type: "integer" },
+        board_or_exam: { type: "string" },
+        total_marks: { type: "integer" },
       },
+      required: ["subject"],
     },
     questions: {
-      type: "ARRAY",
+      type: "array",
       items: {
-        type: "OBJECT",
+        type: "object",
         properties: {
-          question_no: { type: "STRING" },
-          marks: { type: "INTEGER", nullable: true },
-          chapter: { type: "STRING" },
-          text: { type: "STRING" },
+          q_no: { type: "string" },
+          section: { type: "string" },
+          marks: { type: "number" },
+          type: { type: "string" },
+          chapter: { type: "string" },
+          topic: { type: "string" },
+          text: { type: "string" },
+          sub_parts: { type: "array", items: { type: "string" } },
+          difficulty: { type: "string" },
         },
-        required: ["question_no", "chapter", "text"],
+        required: ["text"],
       },
     },
   },
   required: ["paper", "questions"],
 };
 
-const clusterSchema = {
-  type: "OBJECT",
+const CLUSTER_SCHEMA = {
+  type: "object",
   properties: {
     clusters: {
-      type: "ARRAY",
+      type: "array",
       items: {
-        type: "OBJECT",
+        type: "object",
         properties: {
-          cluster_id: { type: "STRING" },
-          title: { type: "STRING" },
-          chapter: { type: "STRING" },
-          tier: { type: "STRING", enum: ["HIGH", "MEDIUM", "LOW"] },
-          question_ids: { type: "ARRAY", items: { type: "STRING" } },
+          topic: { type: "string" },
+          chapter: { type: "string" },
+          frequency: { type: "integer" },
+          years_appeared: { type: "array", items: { type: "string" } },
+          importance: { type: "string" },
+          representative_question: { type: "string" },
+          question_indices: { type: "array", items: { type: "integer" } },
         },
-        required: ["cluster_id", "title", "chapter", "tier", "question_ids"],
+        required: ["topic", "frequency", "representative_question"],
       },
     },
-    predicted_mock: {
-      type: "ARRAY",
-      items: {
-        type: "OBJECT",
-        properties: {
-          based_on_cluster_id: { type: "STRING" },
-          chapter: { type: "STRING" },
-          marks: { type: "INTEGER" },
-          question: { type: "STRING" },
-        },
-        required: ["based_on_cluster_id", "chapter", "marks", "question"],
-      },
-    },
+    summary: { type: "string" },
   },
-  required: ["clusters", "predicted_mock"],
+  required: ["clusters"],
 };
 
-const answerSchema = {
-  type: "OBJECT",
+const ANSWERS_SCHEMA = {
+  type: "object",
   properties: {
     answers: {
-      type: "ARRAY",
+      type: "array",
       items: {
-        type: "OBJECT",
+        type: "object",
         properties: {
-          cluster_id: { type: "STRING" },
-          steps: { type: "ARRAY", items: { type: "STRING" } },
-          final_answer: { type: "STRING" },
+          q_no: { type: "string" },
+          question: { type: "string" },
+          answer: { type: "string" },
+          key_points: { type: "array", items: { type: "string" } },
         },
-        required: ["cluster_id", "steps", "final_answer"],
+        required: ["question", "answer"],
       },
     },
   },
   required: ["answers"],
 };
 
-// ---------- Prompts ----------
-const EXTRACT_PROMPT = (text) => `
-You are extracting questions from an exam paper. The text was pulled from a PDF, so layout may be broken.
-Rules:
-- Extract EVERY question and every sub-part such as (a), (b), (i), (ii) as its own item. Do not skip, merge, summarise, or solve anything.
-- question_no is the printed label, for example "3(b)(ii)".
-- chapter is the syllabus unit the question belongs to. Use the paper's section or unit heading if one exists, otherwise a short, consistent chapter name.
-- marks is an integer if printed, otherwise null.
-- text is the full question wording. Write maths in LaTeX wrapped in $...$.
-- Do not use newline characters inside any string.
-- The output must be valid JSON. Every LaTeX backslash must be doubled inside the JSON strings.
-
-PAPER TEXT:
-<<<
-${text}
->>>`;
-
-const CLUSTER_PROMPT = (list, paperCount) => `
-You are analysing ${paperCount} past exam papers. Each line has the form: id | year | chapter | marks | question text.
-Tasks:
-1. Group questions that test the same underlying concept or method into clusters. Assign EVERY id to exactly one cluster. A question that stands alone is its own cluster.
-2. Cover every chapter that appears in the list. Do not drop any chapter.
-3. Give each cluster a short title, its chapter, and a tier. Use HIGH if it recurs across most papers or carries high marks, MEDIUM if it appears in some papers, and LOW if it appears only once.
-4. predicted_mock: write up to 15 NEW questions in the style of these papers, weighted toward HIGH-tier clusters. Do not copy questions verbatim. Give each one its marks and the cluster_id it is based on.
-Return only JSON that matches the schema.
-
-QUESTIONS:
-${list}`;
-
-const ANSWER_PROMPT = (payload) => `
-You write exam-ready model answers. The input is a JSON array of clusters, and each cluster contains questions from past papers.
-For each cluster return:
-- steps: an array of short step strings in solving order. One step per array item. Put maths in LaTeX wrapped in $...$.
-- final_answer: one concise line with the result.
-Rules: no newline characters inside any string. Keep each step under 60 words. The answers must be mathematically correct. If a question is ambiguous, state the assumption as the first step.
-The output must be valid JSON. Every LaTeX backslash inside a JSON string must be doubled.
-
-INPUT:
-${payload}`;
-
-// ---------- Helpers ----------
-function parseModelJson(raw) {
-  let s = raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
-  s = s.replace(/[\u0000-\u001F]/g, " ");
-  s = s.replace(/\\\\|\\(?!["\\/]|u[0-9a-fA-F]{4})/g, (m) => (m === "\\\\" ? m : "\\\\"));
-  try {
-    return JSON.parse(s);
-  } catch (e) {
-    throw new HttpError(502, `Model JSON parse failed: ${e.message}`);
-  }
-}
-
-async function fetchWithRetry(url, init, tries = 2) {
-  for (let attempt = 1; ; attempt++) {
-    const res = await fetch(url, init);
-    const retryable = res.status === 429 || res.status >= 500;
-    if (!retryable || attempt >= tries) return res;
-    await new Promise((r) => setTimeout(r, 800 * attempt));
-  }
-}
-
-async function callGemini({ model, prompt, schema, maxOutputTokens, thinkingLevel }) {
-  const modelsToTry = [...new Set([model, "gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-flash-lite-latest"])];
-  let lastError = "Gemini request failed";
-
-  for (const m of modelsToTry) {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`;
-    const res = await fetchWithRetry(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_KEY },
-      body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ text: prompt }] }],
-        generationConfig: {
-          responseMimeType: "application/json",
-          responseSchema: schema,
-          temperature: 0.2,
-          maxOutputTokens,
-          thinkingConfig: { thinkingLevel },
-        },
-      }),
-    }, 2);
-
-    if (!res.ok) {
-      lastError = `Gemini ${res.status} (${m}): ${(await res.text()).slice(0, 200)}`;
-      if (res.status === 503 || res.status === 429 || res.status === 404) continue;
-      throw new HttpError(502, lastError);
-    }
-
-    const json = await res.json();
-    const cand = json.candidates?.[0];
-    if (cand?.finishReason === "MAX_TOKENS") return { data: null, truncated: true };
-
-    const text = (cand?.content?.parts ?? [])
-      .filter((p) => !p.thought)
-      .map((p) => p.text ?? "")
-      .join("");
-    if (!text) throw new HttpError(502, `Empty Gemini response (finishReason=${cand?.finishReason})`);
-    return { data: parseModelJson(text), truncated: false };
-  }
-
-  throw new HttpError(502, lastError);
-}
-
-async function extractPaper(text, depth = 0) {
-  const r = await callGemini({
-    model: EXTRACT_MODEL,
-    prompt: EXTRACT_PROMPT(text),
-    schema: extractSchema,
-    maxOutputTokens: 65536,
-    thinkingLevel: "MINIMAL",
-  });
-  if (!r.truncated && r.data) {
-    return { meta: r.data.paper ?? {}, questions: r.data.questions ?? [] };
-  }
-  if (depth >= 3) throw new HttpError(422, "Paper still exceeds output limit after splitting");
-
-  const mid = Math.floor(text.length / 2);
-  const nl = text.indexOf("\n", mid);
-  const at = nl === -1 ? mid : nl;
-  const first = await extractPaper(text.slice(0, at + 800), depth + 1);
-  const second = await extractPaper(text.slice(Math.max(0, at - 800)), depth + 1);
-
-  const seen = new Set();
-  const merged = [];
-  for (const q of [...first.questions, ...second.questions]) {
-    const key = q.question_no.trim().toLowerCase() + "|" + q.text.replace(/\s+/g, " ").trim().slice(0, 80).toLowerCase();
-    if (!seen.has(key)) {
-      seen.add(key);
-      merged.push(q);
-    }
-  }
-  return { meta: first.meta, questions: merged };
-}
-
-// ---------- Supabase REST ----------
-const sbHeaders = () => ({ apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}` });
-
-async function getCachedRows(hashes) {
-  if (!hashes.length) return [];
-  const url = `${SUPABASE_URL}/rest/v1/cached_papers?select=*&sha256_hash=in.(${hashes.join(",")})`;
-  const res = await fetch(url, { headers: sbHeaders() });
-  if (!res.ok) throw new HttpError(500, `DB read failed: ${(await res.text()).slice(0, 300)}`);
-  return await res.json();
-}
-
-async function upsertPaper(row) {
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/cached_papers?on_conflict=sha256_hash`, {
-    method: "POST",
-    headers: {
-      ...sbHeaders(),
-      "Content-Type": "application/json",
-      Prefer: "resolution=merge-duplicates,return=minimal",
-    },
-    body: JSON.stringify(row),
-  });
-  if (!res.ok) throw new HttpError(500, `DB write failed: ${(await res.text()).slice(0, 300)}`);
-}
-
-function validateHashes(v) {
-  if (!Array.isArray(v) || v.length === 0 || v.length > 20) {
-    throw new HttpError(400, "sha256s must be a non-empty array (max 20)");
-  }
-  if (v.some((h) => typeof h !== "string" || !SHA_RE.test(h))) {
-    throw new HttpError(400, "Invalid sha256 value");
-  }
-  return v;
-}
-
-function computeChapterROI(reg, paperCount) {
-  const agg = new Map();
-  for (const q of Object.values(reg)) {
-    const a = agg.get(q.chapter) ?? { totalMarks: 0, questions: 0, papers: new Set() };
-    a.totalMarks += q.marks ?? 0;
-    a.questions += 1;
-    a.papers.add(q.sha);
-    agg.set(q.chapter, a);
-  }
-  const grandTotal = [...agg.values()].reduce((s, a) => s + a.totalMarks, 0) || 1;
-  return [...agg.entries()]
-    .map(([chapter, a]) => ({
-      chapter,
-      questions_seen: a.questions,
-      papers_appearing: a.papers.size,
-      avg_marks_per_paper: Math.round((a.totalMarks / paperCount) * 10) / 10,
-      share_of_marks_pct: Math.round((a.totalMarks / grandTotal) * 1000) / 10,
-    }))
-    .sort((x, y) => y.avg_marks_per_paper - x.avg_marks_per_paper);
-}
-
-// ---------- Actions ----------
-async function handleCheck(body) {
-  const sha256s = validateHashes(body.sha256s);
-  const rows = await getCachedRows(sha256s);
-  return { cached: rows.map((r) => r.sha256_hash) };
-}
-
-async function handleExtract(body) {
-  const { sha256, fileName, text, subject, board_or_university, exam_year } = body;
-  validateHashes([sha256]);
-  if (typeof text !== "string" || text.length < 200 || text.length > 2_000_000) {
-    throw new HttpError(400, "text must be between 200 and 2,000,000 characters");
-  }
-
-  const existing = await getCachedRows([sha256]);
-  if (existing.length) {
-    return { status: "cached", sha256, questionCount: existing[0].extracted_json.questions.length };
-  }
-
-  const { meta, questions } = await extractPaper(text);
-  if (!questions.length) throw new HttpError(422, "No questions found in this paper");
-
-  await upsertPaper({
-    sha256_hash: sha256,
-    file_name: fileName,
-    subject: subject ?? meta.subject ?? null,
-    board_or_university: board_or_university ?? meta.board_or_university ?? null,
-    exam_year: exam_year ?? meta.exam_year ?? null,
-    extracted_json: { paper: meta, questions },
-  });
-  return { status: "saved", sha256, questionCount: questions.length };
-}
-
-async function handleCluster(body) {
-  const sha256s = validateHashes(body.sha256s);
-  const rows = await getCachedRows(sha256s);
-  if (!rows.length) throw new HttpError(404, "None of these papers are cached yet");
-
-  const reg = {};
-  let n = 0;
-  for (const row of rows) {
-    for (const q of row.extracted_json?.questions ?? []) {
-      const id = `Q${++n}`;
-      reg[id] = {
-        id,
-        sha: row.sha256_hash,
-        paper: row.file_name,
-        year: row.exam_year ?? null,
-        chapter: q.chapter,
-        marks: q.marks ?? null,
-        text: q.text,
-      };
-    }
-  }
-  const ids = Object.keys(reg);
-  const list = ids
-    .map((id) => {
-      const q = reg[id];
-      return `${id} | ${q.year ?? "?"} | ${q.chapter} | ${q.marks ?? "?"} | ${q.text.replace(/\s+/g, " ").slice(0, 400)}`;
-    })
-    .join("\n");
-
-  const r = await callGemini({
-    model: REASON_MODEL,
-    prompt: CLUSTER_PROMPT(list, rows.length),
-    schema: clusterSchema,
-    maxOutputTokens: 16384,
-    thinkingLevel: "MEDIUM",
-  });
-  if (r.truncated || !r.data) throw new HttpError(422, "Clustering output was truncated. Retry.");
-
-  const assigned = new Set();
-  const clusters = (r.data.clusters ?? [])
-    .map((c) => {
-      const qIds = c.question_ids.filter((id) => reg[id] && !assigned.has(id));
-      qIds.forEach((id) => assigned.add(id));
-      return { ...c, question_ids: qIds };
-    })
-    .filter((c) => c.question_ids.length > 0);
-
-  for (const id of ids) {
-    if (!assigned.has(id)) {
-      clusters.push({
-        cluster_id: `S${id}`,
-        title: reg[id].text.slice(0, 80),
-        chapter: reg[id].chapter,
-        tier: "LOW",
-        question_ids: [id],
-      });
-    }
-  }
-
-  return {
-    paper_count: rows.length,
-    questions: reg,
-    clusters,
-    chapter_roi: computeChapterROI(reg, rows.length),
-    predicted_mock: r.data.predicted_mock ?? [],
-  };
-}
-
-async function handleAnswers(body) {
-  const clusters = body.clusters;
-  if (!Array.isArray(clusters) || clusters.length === 0 || clusters.length > 4) {
-    throw new HttpError(400, "Send 1 to 4 clusters per answers request");
-  }
-  const payload = clusters.map((c) => ({
-    cluster_id: String(c.cluster_id),
-    title: String(c.title).slice(0, 200),
-    chapter: String(c.chapter).slice(0, 100),
-    questions: (c.questions ?? []).slice(0, 10).map((q) => ({
-      text: String(q.text).slice(0, 1200),
-      marks: q.marks ?? null,
-    })),
-  }));
-
-  const r = await callGemini({
-    model: REASON_MODEL,
-    prompt: ANSWER_PROMPT(JSON.stringify(payload)),
-    schema: answerSchema,
-    maxOutputTokens: 16384,
-    thinkingLevel: "LOW",
-  });
-  if (r.truncated || !r.data) throw new HttpError(422, "Answer batch was truncated. Send fewer clusters.");
-  return { answers: r.data.answers ?? [] };
-}
-
-// ---------- Vercel Handler ----------
+// ---------- Route Handler ----------
 export default async function handler(req, res) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, apikey");
+  setCors(res);
 
-  if (req.method === "OPTIONS") return res.status(200).end();
-  if (req.method !== "POST") return res.status(405).json({ error: "POST only" });
+  if (req.method === "OPTIONS") {
+    return res.status(200).end();
+  }
+
+  if (req.method !== "POST") {
+    return res.status(405).json({ error: "POST only" });
+  }
 
   try {
-    if (!GEMINI_KEY || !SUPABASE_URL || !SERVICE_KEY) {
-      throw new HttpError(500, "Missing env vars on Vercel: GEMINI_API_KEY, SUPABASE_URL, or SUPABASE_SERVICE_ROLE_KEY");
+    const body = typeof req.body === "string" ? JSON.parse(req.body) : req.body || {};
+    const action = body.action || "extract";
+
+    // 1) EXTRACT
+    if (action === "extract") {
+      const { sha256_hash, filename, raw_text, text, model } = body;
+      const paperText = raw_text || text || "";
+
+      if (sha256_hash) {
+        const cached = await supabaseFetch(
+          `/rest/v1/cached_papers?sha256_hash=eq.${encodeURIComponent(sha256_hash)}&select=extracted_json`
+        );
+        if (cached && cached.length > 0 && cached[0].extracted_json) {
+          return res.status(200).json({ cached: true, ...cached[0].extracted_json });
+        }
+      }
+
+      if (!paperText.trim()) {
+        throw new HttpError(400, "Missing paper text for extraction");
+      }
+
+      const prompt = `Extract all exam paper metadata and every question accurately from this previous-year question paper (${filename || "paper.pdf"}). Preserve numerical values, formulas, units, and sub-parts.\n\n${paperText}`;
+
+      const result = await callGemini({
+        model,
+        prompt,
+        schema: EXTRACT_SCHEMA,
+        maxOutputTokens: 8192,
+        thinkingLevel: "low",
+      });
+
+      if (sha256_hash && result.data) {
+        const paper = result.data.paper || {};
+        await supabaseFetch(`/rest/v1/cached_papers?on_conflict=sha256_hash`, {
+          method: "POST",
+          headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+          body: JSON.stringify({
+            sha256_hash,
+            filename: filename || null,
+            subject: paper.subject || null,
+            board: paper.board_or_exam || null,
+            exam_year: paper.exam_year || null,
+            extracted_json: result.data,
+          }),
+        });
+      }
+
+      return res.status(200).json({ cached: false, ...result.data });
     }
-    const body = typeof req.body === "string" ? JSON.parse(req.body) : (req.body || {});
-    let result;
-    switch (body.action) {
-      case "check": result = await handleCheck(body); break;
-      case "extract": result = await handleExtract(body); break;
-      case "cluster": result = await handleCluster(body); break;
-      case "answers": result = await handleAnswers(body); break;
-      default: throw new HttpError(400, "Unknown action");
+
+    // 2) CLUSTER
+    if (action === "cluster") {
+      const { questions, subject, model } = body;
+      if (!Array.isArray(questions) || questions.length === 0) {
+        throw new HttpError(400, "Missing questions array for clustering");
+      }
+
+      const prompt = `Group these ${subject || "exam"} previous-year questions into high-yield repeated topic clusters, count frequency, note years appeared, and rank importance (High/Medium/Low).\n\nQuestions:\n${JSON.stringify(questions)}`;
+
+      const result = await callGemini({
+        model,
+        prompt,
+        schema: CLUSTER_SCHEMA,
+        maxOutputTokens: 8192,
+        thinkingLevel: "low",
+      });
+
+      return res.status(200).json(result.data);
     }
-    return res.status(200).json(result);
+
+    // 3) ANSWERS
+    if (action === "answers") {
+      const { questions, subject, model } = body;
+      if (!Array.isArray(questions) || questions.length === 0) {
+        throw new HttpError(400, "Missing questions array for answers");
+      }
+
+      const prompt = `Write concise, accurate, step-by-step exam-ready solutions and key points for these ${subject || "exam"} questions.\n\nQuestions:\n${JSON.stringify(questions)}`;
+
+      const result = await callGemini({
+        model,
+        prompt,
+        schema: ANSWERS_SCHEMA,
+        maxOutputTokens: 8192,
+        thinkingLevel: "low",
+      });
+
+      return res.status(200).json(result.data);
+    }
+
+    throw new HttpError(400, `Unknown action: ${action}`);
   } catch (err) {
     const status = err instanceof HttpError ? err.status : 500;
-    console.error(err);
-    return res.status(status).json({ error: err.message || String(err) });
+    console.error("analyse-pyq error:", err);
+    return res.status(status).json({ error: err.message || "Internal server error" });
   }
 }
