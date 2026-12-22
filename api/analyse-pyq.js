@@ -396,11 +396,14 @@ export default async function handler(req, res) {
     }
 
     // 2) CLUSTER + DETAILED REPORT (Topics, Sub-topics, Formulas/Concepts, Student Tips)
-    if (action === "cluster") {
-      const { questions, subject, model } = body;
-      if (!Array.isArray(questions) || questions.length === 0) {
-        throw new HttpError(400, "Missing questions array for clustering");
-      }
+   // Compact summary of questions so it fits within Groq's 8,000 TPM limit if Gemini falls back
+      const compactQuestions = questions.slice(0, 180).map((q, idx) => ({
+        i: q.index ?? idx,
+        c: (q.chapter || "General").slice(0, 30),
+        m: q.marks || 0,
+        y: q.year || "",
+        t: String(q.text || "").slice(0, 120),
+      }));
 
       const prompt = `Analyze these ${subject || "exam"} previous-year questions and produce a DETAILED EXAM INTELLIGENCE REPORT:
 1. executive_summary: A concise 3-4 sentence overview of the exam pattern, highest-weightage units, and repeated trends.
@@ -408,7 +411,7 @@ export default async function handler(req, res) {
 3. student_tips: 5-7 specific, actionable exam preparation tips and high-ROI study order based strictly on these papers (where students lose marks, what to master first).
 4. clusters: Group repeated questions into high-yield topic clusters. Include specific sub_topics inside each cluster, frequency count, years_appeared, importance (High/Medium/Low), a short examiner_trap note, representative_question, and question_indices.
 
-Questions:\n${JSON.stringify(questions)}`;
+Questions:\n${JSON.stringify(compactQuestions)}`;
 
       const result = await callGemini({
         model,
