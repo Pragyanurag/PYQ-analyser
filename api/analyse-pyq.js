@@ -310,7 +310,7 @@ export default async function handler(req, res) {
     // 0) LIST SAVED PAPERS (Cloud Supabase)
     if (action === "list") {
       const rows = await supabaseFetch(
-        `/rest/v1/cached_papers?select=sha256_hash,file_name,subject,board,exam_year&order=exam_year.desc`
+        `/rest/v1/cached_papers?select=sha256_hash,file_name,subject,exam_year&order=exam_year.desc`
       );
       return res.status(200).json({ papers: rows || [] });
     }
@@ -364,7 +364,6 @@ export default async function handler(req, res) {
             sha256_hash,
             file_name: paperName || null,
             subject: paper.subject || null,
-            board: paper.board_or_exam || null,
             exam_year: paper.exam_year || null,
             extracted_json: result.data,
           }),
@@ -401,7 +400,6 @@ export default async function handler(req, res) {
         throw new HttpError(400, "Missing questions array for answers");
       }
 
-      // Single on-demand question cache check
       if (questions.length === 1) {
         const qItem = questions[0];
         const qText = typeof qItem === "string" ? qItem : qItem.text || qItem.question || "";
@@ -448,7 +446,6 @@ export default async function handler(req, res) {
         return res.status(200).json({ cached: false, ...(result.data || { answers: [] }) });
       }
 
-      // Batch fallback (if called with multiple questions)
       const prompt = `Write concise, accurate, step-by-step exam-ready solutions and key points for these ${subject || "exam"} questions.\n\nQuestions:\n${JSON.stringify(questions)}`;
       const result = await callGemini({
         model,
