@@ -395,11 +395,16 @@ export default async function handler(req, res) {
       return res.status(200).json({ cached: false, ...result.data });
     }
 
-    // 2) CLUSTER + DETAILED REPORT (Topics, Sub-topics, Formulas/Concepts, Student Tips)
-   // Compact summary of questions so it fits within Groq's 8,000 TPM limit if Gemini falls back
+    // 2) CLUSTER + DETAILED REPORT (compact payload for Groq 8,000 TPM limit)
+    if (action === "cluster") {
+      const { questions, subject, model } = body;
+      if (!Array.isArray(questions) || questions.length === 0) {
+        throw new HttpError(400, "Missing questions array for clustering");
+      }
+
       const compactQuestions = questions.slice(0, 180).map((q, idx) => ({
         i: q.index ?? idx,
-        c: (q.chapter || "General").slice(0, 30),
+        c: String(q.chapter || "General").slice(0, 30),
         m: q.marks || 0,
         y: q.year || "",
         t: String(q.text || "").slice(0, 120),
