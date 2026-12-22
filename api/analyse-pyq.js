@@ -310,7 +310,7 @@ export default async function handler(req, res) {
     // 0) LIST SAVED PAPERS (Cloud Supabase)
     if (action === "list") {
       const rows = await supabaseFetch(
-        `/rest/v1/cached_papers?select=sha256_hash,filename,subject,board,exam_year&order=exam_year.desc`
+        `/rest/v1/cached_papers?select=sha256_hash,file_name,subject,board,exam_year&order=exam_year.desc`
       );
       return res.status(200).json({ papers: rows || [] });
     }
@@ -320,7 +320,7 @@ export default async function handler(req, res) {
       const { sha256_hash } = body;
       if (!sha256_hash) throw new HttpError(400, "Missing sha256_hash");
       const rows = await supabaseFetch(
-        `/rest/v1/cached_papers?sha256_hash=eq.${encodeURIComponent(sha256_hash)}&select=sha256_hash,filename,extracted_json`
+        `/rest/v1/cached_papers?sha256_hash=eq.${encodeURIComponent(sha256_hash)}&select=sha256_hash,file_name,extracted_json`
       );
       if (!rows || rows.length === 0) throw new HttpError(404, "Paper not found in Supabase");
       return res.status(200).json(rows[0]);
@@ -328,7 +328,8 @@ export default async function handler(req, res) {
 
     // 1) EXTRACT
     if (action === "extract") {
-      const { sha256_hash, filename, raw_text, text, model } = body;
+      const { sha256_hash, filename, file_name, raw_text, text, model } = body;
+      const paperName = file_name || filename || "paper.pdf";
       const paperText = raw_text || text || "";
 
       if (sha256_hash) {
@@ -344,7 +345,7 @@ export default async function handler(req, res) {
         throw new HttpError(400, "Missing paper text for extraction");
       }
 
-      const prompt = `Extract all exam paper metadata and every question accurately from this previous-year question paper (${filename || "paper.pdf"}). Preserve numerical values, formulas, units, and sub-parts.\n\n${paperText}`;
+      const prompt = `Extract all exam paper metadata and every question accurately from this previous-year question paper (${paperName}). Preserve numerical values, formulas, units, and sub-parts.\n\n${paperText}`;
 
       const result = await callGemini({
         model,
@@ -361,7 +362,7 @@ export default async function handler(req, res) {
           headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
           body: JSON.stringify({
             sha256_hash,
-            filename: filename || null,
+            file_name: paperName || null,
             subject: paper.subject || null,
             board: paper.board_or_exam || null,
             exam_year: paper.exam_year || null,
