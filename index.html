@@ -11,8 +11,8 @@
   <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
   <script>
-    pdfjsLib.GlobalWorkerOptions.workerSrc =
-      'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+   pdfjsLib.GlobalWorkerOptions.workerSrc =
+      '[https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js](https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js)';
   </script>
   <style>
     @media print {
@@ -23,7 +23,7 @@
         color: #111827 !important;
         border: 1px solid #d1d5db !important;
         break-inside: avoid;
-        margin-bottom: 14px;
+        margin-bottom: 12px;
       }
       .print-text-dark { color: #111827 !important; }
       .print-muted { color: #4b5563 !important; }
@@ -64,10 +64,7 @@
           <h2 class="text-sm font-bold text-white">Saved Papers in Cloud (Supabase)</h2>
           <p class="text-xs text-slate-400">Already extracted papers appear here automatically on any browser or device.</p>
         </div>
-        <button
-          id="refreshCloudBtn"
-          class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 transition"
-        >
+        <button id="refreshCloudBtn" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 transition">
           ↻ Refresh
         </button>
       </div>
@@ -78,33 +75,17 @@
 
     <!-- Bulk Dropzone -->
     <section class="no-print">
-      <div
-        id="dropZone"
-        class="border-2 border-dashed border-slate-700 hover:border-indigo-500 bg-slate-900/60 rounded-2xl p-7 sm:p-10 text-center transition cursor-pointer"
-      >
-        <input
-          type="file"
-          id="fileInput"
-          accept=".pdf,.zip,application/pdf,application/zip"
-          multiple
-          class="hidden"
-        />
-        <h2 class="text-base sm:text-lg font-semibold text-white">
-          Drop Past Question Paper PDFs or a ZIP Archive Here
-        </h2>
+      <div id="dropZone" class="border-2 border-dashed border-slate-700 hover:border-indigo-500 bg-slate-900/60 rounded-2xl p-7 sm:p-10 text-center transition cursor-pointer">
+        <input type="file" id="fileInput" accept=".pdf,.zip,application/pdf,application/zip" multiple class="hidden" />
+        <h2 class="text-base sm:text-lg font-semibold text-white">Drop Past Question Paper PDFs or a ZIP Archive Here</h2>
         <p class="text-xs sm:text-sm text-slate-400 mt-1.5 max-w-xl mx-auto">
           Supports up to 20 PDFs or a single <code class="text-indigo-300">.zip</code> pack. Client-side text extraction + SHA-256 fingerprinting runs automatically.
         </p>
-        <button
-          type="button"
-          id="browseBtn"
-          class="mt-4 px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs sm:text-sm font-semibold text-white transition"
-        >
+        <button type="button" id="browseBtn" class="mt-4 px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs sm:text-sm font-semibold text-white transition">
           Select PDFs or ZIP File
         </button>
       </div>
 
-      <!-- Progress Bar -->
       <div id="progressContainer" class="hidden mt-4 bg-slate-900 border border-slate-800 rounded-xl p-4">
         <div class="flex justify-between text-xs text-slate-300 mb-2">
           <span id="progressLabel">Processing...</span>
@@ -116,30 +97,22 @@
       </div>
     </section>
 
-    <!-- Stored Universal Vault -->
+    <!-- Local Upload Queue -->
     <section class="no-print space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 class="text-sm sm:text-base font-semibold text-white">Local Upload Queue (Vault)</h3>
-          <p class="text-xs text-slate-400">Stored in IndexedDB for this batch — click Analyze to cluster and view high-yield topics.</p>
+          <p class="text-xs text-slate-400">Stored in IndexedDB for this batch — click Analyze to build the full report &amp; 5 board-pattern mock papers.</p>
         </div>
         <div class="flex items-center gap-2">
-          <button
-            id="clearVaultBtn"
-            class="hidden px-3 py-2 rounded-xl border border-slate-700 hover:border-rose-500/50 hover:text-rose-300 text-xs font-medium text-slate-300 transition"
-          >
+          <button id="clearVaultBtn" class="hidden px-3 py-2 rounded-xl border border-slate-700 hover:border-rose-500/50 hover:text-rose-300 text-xs font-medium text-slate-300 transition">
             Clear All
           </button>
-          <button
-            id="runAnalysisBtn"
-            disabled
-            class="px-4 py-2 rounded-xl bg-emerald-600 disabled:bg-slate-800 disabled:text-slate-500 hover:bg-emerald-500 text-xs sm:text-sm font-semibold text-white transition"
-          >
+          <button id="runAnalysisBtn" disabled class="px-4 py-2 rounded-xl bg-emerald-600 disabled:bg-slate-800 disabled:text-slate-500 hover:bg-emerald-500 text-xs sm:text-sm font-semibold text-white transition">
             Analyze All Papers with AI →
           </button>
         </div>
       </div>
-
       <div id="vaultList" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
     </section>
 
@@ -147,15 +120,15 @@
     <div id="aiLoadingBanner" class="hidden no-print bg-indigo-950/50 border border-indigo-500/40 rounded-2xl p-5 flex items-center gap-4">
       <div class="w-6 h-6 border-2 border-indigo-400 border-t-transparent rounded-full animate-spin shrink-0"></div>
       <div>
-        <p id="aiLoadingText" class="text-sm font-semibold text-white">Extracting &amp; clustering high-yield topics...</p>
-        <p class="text-xs text-indigo-300 mt-0.5">Answers are generated on-demand when you click a question, keeping analysis fast.</p>
+        <p id="aiLoadingText" class="text-sm font-semibold text-white">Building full exam report &amp; 5 board mock papers...</p>
+        <p class="text-xs text-indigo-300 mt-0.5">Answers generate on-demand so analysis stays fast.</p>
       </div>
     </div>
 
     <!-- RESULTS DASHBOARD -->
     <section id="resultsSection" class="hidden space-y-6 pt-4 border-t border-slate-800">
 
-      <!-- Batch Summary & Dual PDF Export -->
+      <!-- Batch Summary -->
       <div class="flex flex-wrap items-center justify-between gap-4 bg-slate-900 border border-slate-800 rounded-2xl p-5">
         <div>
           <span id="batchBoardBadge" class="text-xs font-semibold text-indigo-400 uppercase tracking-wide">Detected Board</span>
@@ -163,64 +136,112 @@
           <p id="batchYearsText" class="text-xs text-slate-400 mt-1">Years Analyzed: —</p>
         </div>
         <div class="no-print flex flex-wrap gap-2">
-          <button
-            id="exportStudyGuideBtn"
-            class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white transition"
-          >
-            📄 Export Filtered Study Guide PDF
+          <button id="exportStudyGuideBtn" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white transition">
+            📄 Print Current Tab / PDF
           </button>
-          <button
-            id="exportMockPaperBtn"
-            class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 transition"
-          >
-            📝 Export Predicted Mock Paper
+          <button id="clearSavedReportBtn" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-300 transition">
+            Reset Report
           </button>
         </div>
       </div>
 
-      <!-- Chapter ROI Bar -->
-      <div id="chapterRoiCard" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <h3 class="text-sm font-bold text-white">📊 Chapter ROI Weightage</h3>
-          <span id="top3RoiSummary" class="text-xs font-semibold text-emerald-400"></span>
-        </div>
-        <div id="chapterRoiBars" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5"></div>
+      <!-- 3-Tab Navigation -->
+      <div class="no-print flex flex-wrap gap-2 border-b border-slate-800 pb-3">
+        <button data-tab="report" class="main-tab-btn px-4 py-2 rounded-xl text-xs font-semibold bg-indigo-600 text-white">
+          📊 1. Detailed Report
+        </button>
+        <button data-tab="mocks" class="main-tab-btn px-4 py-2 rounded-xl text-xs font-semibold bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800">
+          📝 2. 5 Board Mock Papers (Sets 1–5)
+        </button>
+        <button data-tab="clusters" class="main-tab-btn px-4 py-2 rounded-xl text-xs font-semibold bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800">
+          🔥 3. All Repeated Clusters
+        </button>
       </div>
 
-      <!-- One-Click Filter Bar -->
-      <div class="no-print bg-slate-900/70 border border-slate-800 rounded-2xl p-4 space-y-3">
-        <div class="flex flex-wrap items-center gap-2">
-          <span class="text-xs font-semibold text-slate-400 mr-1">Importance:</span>
-          <button data-imp="ALL" class="imp-btn px-3 py-1 rounded-lg text-xs font-semibold bg-indigo-600 text-white">All Clusters</button>
-          <button data-imp="High" class="imp-btn px-3 py-1 rounded-lg text-xs font-medium bg-slate-800 text-slate-300 hover:bg-slate-700">🔥 High Yield</button>
-          <button data-imp="Medium" class="imp-btn px-3 py-1 rounded-lg text-xs font-medium bg-slate-800 text-slate-300 hover:bg-slate-700">Medium</button>
-          <button data-imp="Low" class="imp-btn px-3 py-1 rounded-lg text-xs font-medium bg-slate-800 text-slate-300 hover:bg-slate-700">Low</button>
+      <!-- TAB 1: DETAILED REPORT -->
+      <div id="tab-report" class="tab-panel space-y-6">
+        <!-- Executive Summary -->
+        <div id="execSummaryCard" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-2">
+          <h3 class="text-sm font-bold text-white">Executive Pattern Summary</h3>
+          <p id="execSummaryText" class="text-xs sm:text-sm text-slate-300 leading-relaxed"></p>
         </div>
 
-        <div class="flex flex-wrap items-center gap-3">
-          <input
-            type="text"
-            id="searchInput"
-            placeholder="Search any question or topic..."
-            class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-200 focus:outline-none focus:border-indigo-500 min-w-[200px]"
-          />
+        <!-- Chapter ROI Bar -->
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="text-sm font-bold text-white">📊 Chapter ROI Weightage</h3>
+            <span id="top3RoiSummary" class="text-xs font-semibold text-emerald-400"></span>
+          </div>
+          <div id="chapterRoiBars" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5"></div>
+        </div>
 
-          <select id="chapterFilter" class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-200">
-            <option value="ALL">All Chapters</option>
-          </select>
+        <!-- Recurring Formulas / Named Reactions / Core Concepts -->
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+          <div>
+            <h3 class="text-sm font-bold text-white">🧪 Most Asked Formulas / Named Reactions / Core Concepts</h3>
+            <p class="text-xs text-slate-400 mt-0.5">Auto-adapts to formulas for Physics/Maths or named reactions &amp; rules for Chemistry/Biology.</p>
+          </div>
+          <div id="formulasGrid" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
+        </div>
 
-          <select id="freqFilter" class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-200">
-            <option value="1">All Frequencies (1x+)</option>
-            <option value="2">Repeated 2+ Times</option>
-            <option value="3">🔥 Repeated 3+ Times</option>
-          </select>
+        <!-- Topics & Sub-Topics Priority Tree -->
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+          <h3 class="text-sm font-bold text-white">🎯 Priority Topics &amp; Sub-Topics (Most Repeated First)</h3>
+          <div id="subtopicsTree" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
+        </div>
 
-          <span id="visibleCountLabel" class="text-xs text-slate-400 ml-auto">Showing 0 clusters</span>
+        <!-- Student Prep Tips -->
+        <div class="bg-emerald-950/25 border border-emerald-500/30 rounded-2xl p-5 space-y-3">
+          <h3 class="text-sm font-bold text-emerald-300">💡 Actionable Student Prep Tips</h3>
+          <ul id="studentTipsList" class="list-disc list-inside space-y-1.5 text-xs sm:text-sm text-slate-200"></ul>
         </div>
       </div>
 
-      <!-- Clustered Questions Container -->
-      <div id="clustersContainer" class="space-y-4"></div>
+      <!-- TAB 2: 5 BOARD-PATTERN MOCK PAPERS -->
+      <div id="tab-mocks" class="tab-panel hidden space-y-5">
+        <div class="no-print bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-xs font-semibold text-slate-400 mr-1">Select Set:</span>
+            <button data-set="0" class="set-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 text-white">Set 1</button>
+            <button data-set="1" class="set-btn px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 text-slate-300 hover:bg-slate-700">Set 2</button>
+            <button data-set="2" class="set-btn px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 text-slate-300 hover:bg-slate-700">Set 3</button>
+            <button data-set="3" class="set-btn px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 text-slate-300 hover:bg-slate-700">Set 4</button>
+            <button data-set="4" class="set-btn px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 text-slate-300 hover:bg-slate-700">Set 5</button>
+          </div>
+          <button id="printActiveSetBtn" class="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white transition">
+            🖨️ Print / Save This Set as PDF
+          </button>
+        </div>
+
+        <div id="mockPaperPreview" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-8 space-y-6"></div>
+      </div>
+
+      <!-- TAB 3: ALL REPEATED CLUSTERS -->
+      <div id="tab-clusters" class="tab-panel hidden space-y-4">
+        <div class="no-print bg-slate-900/70 border border-slate-800 rounded-2xl p-4 space-y-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-xs font-semibold text-slate-400 mr-1">Importance:</span>
+            <button data-imp="ALL" class="imp-btn px-3 py-1 rounded-lg text-xs font-semibold bg-indigo-600 text-white">All Clusters</button>
+            <button data-imp="High" class="imp-btn px-3 py-1 rounded-lg text-xs font-medium bg-slate-800 text-slate-300 hover:bg-slate-700">🔥 High Yield</button>
+            <button data-imp="Medium" class="imp-btn px-3 py-1 rounded-lg text-xs font-medium bg-slate-800 text-slate-300 hover:bg-slate-700">Medium</button>
+            <button data-imp="Low" class="imp-btn px-3 py-1 rounded-lg text-xs font-medium bg-slate-800 text-slate-300 hover:bg-slate-700">Low</button>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-3">
+            <input type="text" id="searchInput" placeholder="Search any question, topic, or sub-topic..." class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-200 focus:outline-none focus:border-indigo-500 min-w-[220px]" />
+            <select id="chapterFilter" class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-200">
+              <option value="ALL">All Chapters</option>
+            </select>
+            <select id="freqFilter" class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-200">
+              <option value="1">All Frequencies (1x+)</option>
+              <option value="2">Repeated 2+ Times</option>
+              <option value="3">🔥 Repeated 3+ Times</option>
+            </select>
+            <span id="visibleCountLabel" class="text-xs text-slate-400 ml-auto">Showing 0 clusters</span>
+          </div>
+        </div>
+        <div id="clustersContainer" class="space-y-4"></div>
+      </div>
 
     </section>
   </main>
@@ -228,6 +249,25 @@
   <script src="vault.js"></script>
   <script>
     const API_ENDPOINT = '/api/analyse-pyq';
+    const REPORT_STORAGE_KEY = 'pyq_analyzer_last_report_v2';
+
+    // --- Helpers ---
+    function escapeHtml(str) {
+      return String(str || '').replace(/[&<>"']/g, (m) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[m]));
+    }
+
+    function renderMath(el) {
+      if (window.renderMathInElement && el) {
+        renderMathInElement(el, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ]
+        });
+      }
+    }
 
     // --- Cloud Saved Papers ---
     const cloudPapersList = document.getElementById('cloudPapersList');
@@ -244,20 +284,20 @@
         if (!res.ok) throw new Error(data.error || 'Failed to load cloud papers');
         const papers = data.papers || [];
         if (!papers.length) {
-          cloudPapersList.innerHTML = `<div class="col-span-full text-xs text-slate-500 py-2">No saved papers in Supabase yet. Upload PDFs below to extract and save them.</div>`;
+          cloudPapersList.innerHTML = `<div class="col-span-full text-xs text-slate-500 py-2">No saved papers in Supabase yet.</div>`;
           return;
         }
         cloudPapersList.innerHTML = papers.map((p) => `
           <div class="bg-slate-950 border border-slate-800 rounded-xl p-3 flex items-center justify-between gap-2">
             <div class="min-w-0">
-              <p class="text-xs font-semibold text-white truncate">${p.file_name || 'Saved Paper'}</p>
-              <p class="text-[11px] text-slate-400 mt-0.5">${p.subject || 'Subject'} • ${p.exam_year || '—'}</p>
+              <p class="text-xs font-semibold text-white truncate">${escapeHtml(p.file_name || 'Saved Paper')}</p>
+              <p class="text-[11px] text-slate-400 mt-0.5">${escapeHtml(p.subject || 'Subject')} • ${escapeHtml(p.exam_year || '—')}</p>
             </div>
             <span class="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 shrink-0">Cached</span>
           </div>
         `).join('');
       } catch (err) {
-        cloudPapersList.innerHTML = `<div class="col-span-full text-xs text-amber-400 py-2">Could not fetch saved papers: ${err.message}</div>`;
+        cloudPapersList.innerHTML = `<div class="col-span-full text-xs text-amber-400 py-2">Could not fetch saved papers: ${escapeHtml(err.message)}</div>`;
       }
     }
 
@@ -348,7 +388,7 @@
       vaultList.innerHTML = docs.map((doc) => `
         <div class="bg-slate-900 border border-slate-800 rounded-xl p-3.5 flex items-center justify-between gap-2">
           <div class="min-w-0">
-            <p class="text-xs sm:text-sm font-semibold text-white truncate">${doc.fileName}</p>
+            <p class="text-xs sm:text-sm font-semibold text-white truncate">${escapeHtml(doc.fileName)}</p>
             <p class="text-[11px] text-slate-400 mt-0.5">${doc.totalPages}p • ${doc.charCount.toLocaleString()} chars • SHA: ${doc.sha256.slice(0, 10)}...</p>
           </div>
           <button onclick="removeDoc('${doc.sha256}')" class="text-xs text-slate-500 hover:text-rose-400 px-2 py-1">✕</button>
@@ -367,9 +407,128 @@
       await renderVault();
     });
 
-    // --- Fast Analysis Runner ---
+    // --- Board Pattern Mock Paper Generator (Pure JS, real extracted questions) ---
+    function getBoardBlueprint(subject) {
+      const s = (subject || '').toLowerCase();
+      if (s.includes('math')) {
+        return {
+          totalMarks: 80,
+          totalQuestions: 38,
+          sections: [
+            { name: 'Section A — MCQs & Assertion-Reason', marks: 1, count: 20 },
+            { name: 'Section B — Very Short Answer', marks: 2, count: 5 },
+            { name: 'Section C — Short Answer', marks: 3, count: 6 },
+            { name: 'Section D — Long Answer', marks: 5, count: 4 },
+            { name: 'Section E — Case-Based Questions', marks: 4, count: 3 }
+          ]
+        };
+      }
+      // Default: CBSE Class 12 Chemistry / Physics / Biology (33 questions, 70 marks)
+      return {
+        totalMarks: 70,
+        totalQuestions: 33,
+        sections: [
+          { name: 'Section A — MCQs & Assertion-Reason', marks: 1, count: 16 },
+          { name: 'Section B — Very Short Answer', marks: 2, count: 5 },
+          { name: 'Section C — Short Answer', marks: 3, count: 7 },
+          { name: 'Section D — Case-Based Questions', marks: 4, count: 2 },
+          { name: 'Section E — Long Answer', marks: 5, count: 3 }
+        ]
+      };
+    }
+
+    function build5MockPaperSets(allQuestions, clusters, subject) {
+      const blueprint = getBoardBlueprint(subject);
+
+      // Score each real extracted question by cluster repeat frequency
+      const freqMap = {};
+      (clusters || []).forEach((c) => {
+        const freq = Number(c.frequency) || 1;
+        (c.question_indices || []).forEach((idx) => {
+          freqMap[idx] = Math.max(freqMap[idx] || 1, freq);
+        });
+      });
+
+      const scoredQuestions = (allQuestions || []).map((q, idx) => ({
+        ...q,
+        _freq: freqMap[idx] || 1,
+        _marks: Math.round(Number(q.marks) || 0)
+      }));
+
+      // Group real questions by exact mark bucket, sorted most-repeated first
+      const buckets = { 1: [], 2: [], 3: [], 4: [], 5: [] };
+      const fallbackPool = [...scoredQuestions].sort((a, b) => b._freq - a._freq);
+
+      scoredQuestions.forEach((q) => {
+        if (buckets[q._marks]) buckets[q._marks].push(q);
+      });
+      Object.keys(buckets).forEach((m) => {
+        buckets[m].sort((a, b) => b._freq - a._freq);
+      });
+
+      const sets = [];
+      for (let setIdx = 0; setIdx < 5; setIdx++) {
+        let qCounter = 1;
+        const sectionsOut = blueprint.sections.map((sec) => {
+          const primary = buckets[sec.marks] || [];
+          const picked = [];
+          const seenText = new Set();
+
+          // Take distinct slice for each set from the mark bucket
+          const offset = (setIdx * sec.count) % Math.max(1, primary.length);
+          for (let i = 0; i < primary.length && picked.length < sec.count; i++) {
+            const candidate = primary[(offset + i) % primary.length];
+            const key = (candidate.text || '').trim().toLowerCase().slice(0, 80);
+            if (!seenText.has(key)) {
+              seenText.add(key);
+              picked.push(candidate);
+            }
+          }
+
+          // Fill remaining slots from highest-frequency real pool if a mark bucket is short
+          if (picked.length < sec.count) {
+            const fbOffset = (setIdx * 7) % Math.max(1, fallbackPool.length);
+            for (let i = 0; i < fallbackPool.length && picked.length < sec.count; i++) {
+              const candidate = fallbackPool[(fbOffset + i) % fallbackPool.length];
+              const key = (candidate.text || '').trim().toLowerCase().slice(0, 80);
+              if (!seenText.has(key)) {
+                seenText.add(key);
+                picked.push({ ...candidate, _adaptedMark: true });
+              }
+            }
+          }
+
+          const numbered = picked.map((q) => ({
+            qNo: qCounter++,
+            marks: sec.marks,
+            year: q.year || '',
+            chapter: q.chapter || '',
+            freq: q._freq || 1,
+            text: q.text || ''
+          }));
+
+          return {
+            name: sec.name,
+            marks: sec.marks,
+            questions: numbered
+          };
+        });
+
+        sets.push({
+          setNumber: setIdx + 1,
+          totalMarks: blueprint.totalMarks,
+          totalQuestions: qCounter - 1,
+          sections: sectionsOut
+        });
+      }
+
+      return sets;
+    }
+
+    // --- State & Analysis Runner ---
     let currentAnalysis = null;
     let activeImportance = 'ALL';
+    let activeMockSet = 0;
 
     const aiLoadingBanner = document.getElementById('aiLoadingBanner');
     const aiLoadingText = document.getElementById('aiLoadingText');
@@ -386,7 +545,7 @@
         const allQuestions = [];
         const yearsSet = new Set();
         let detectedSubject = 'General';
-        let detectedBoard = 'Detected Exam';
+        let detectedBoard = 'CBSE';
 
         for (let i = 0; i < docs.length; i++) {
           const doc = docs[i];
@@ -421,7 +580,7 @@
           throw new Error('No questions were extracted from the uploaded PDFs.');
         }
 
-        aiLoadingText.textContent = `Clustering ${allQuestions.length} questions into high-yield topics...`;
+        aiLoadingText.textContent = `Generating detailed report, sub-topics & formulas from ${allQuestions.length} questions...`;
         const clusterRes = await fetch(API_ENDPOINT, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -438,7 +597,7 @@
           })
         });
         const clusterData = await clusterRes.json();
-        if (!clusterRes.ok) throw new Error(clusterData.error || 'Clustering failed');
+        if (!clusterRes.ok) throw new Error(clusterData.error || 'Report generation failed');
 
         const roiMap = {};
         let totalMarks = 0;
@@ -456,17 +615,31 @@
           }))
           .sort((a, b) => b.totalMarks - a.totalMarks);
 
+        const sortedClusters = (clusterData.clusters || []).sort((a, b) => (b.frequency || 0) - (a.frequency || 0));
+        const mockSets = build5MockPaperSets(allQuestions, sortedClusters, detectedSubject);
+
         currentAnalysis = {
           batch_metadata: {
             board_or_university: detectedBoard,
             subject: detectedSubject,
             years_analyzed: Array.from(yearsSet).sort(),
-            total_questions: allQuestions.length
+            total_questions: allQuestions.length,
+            paper_count: docs.length
           },
+          executive_summary: clusterData.executive_summary || '',
+          key_formulas_or_concepts: clusterData.key_formulas_or_concepts || [],
+          student_tips: clusterData.student_tips || [],
           chapter_roi: chapterRoi,
           all_questions: allQuestions,
-          clusters: (clusterData.clusters || []).sort((a, b) => (b.frequency || 0) - (a.frequency || 0))
+          clusters: sortedClusters,
+          mock_sets: mockSets
         };
+
+        try {
+          localStorage.setItem(REPORT_STORAGE_KEY, JSON.stringify(currentAnalysis));
+        } catch {
+          // Ignore quota exceeded on very large batches
+        }
 
         renderDashboard(currentAnalysis);
         loadCloudPapers();
@@ -479,15 +652,21 @@
       }
     });
 
+    // --- Dashboard Rendering ---
     function renderDashboard(data) {
       resultsSection.classList.remove('hidden');
 
       const meta = data.batch_metadata || {};
-      document.getElementById('batchBoardBadge').textContent = meta.board_or_university || 'Detected Exam';
-      document.getElementById('batchTitle').textContent = `${meta.subject || 'Subject'} — PYQ Intelligence Report`;
+      document.getElementById('batchBoardBadge').textContent = `${meta.board_or_university || 'CBSE'} • ${meta.paper_count || ''} Papers`;
+      document.getElementById('batchTitle').textContent = `${meta.subject || 'Subject'} — Complete PYQ Report`;
       document.getElementById('batchYearsText').textContent =
-        `Years: ${(meta.years_analyzed || []).join(', ') || 'Multiple'} • ${meta.total_questions} Total Questions • ${data.clusters.length} High-Yield Clusters`;
+        `Years: ${(meta.years_analyzed || []).join(', ') || 'Multiple'} • ${meta.total_questions} Real Extracted Questions • ${data.clusters.length} High-Yield Clusters`;
 
+      // Tab 1: Executive Summary
+      document.getElementById('execSummaryText').textContent =
+        data.executive_summary || `Analysis completed across ${meta.total_questions} questions from ${(meta.years_analyzed || []).length || 'multiple'} exam years.`;
+
+      // Tab 1: Chapter ROI
       const roiList = data.chapter_roi || [];
       const top3Pct = roiList.slice(0, 3).reduce((acc, c) => acc + c.weightagePercent, 0);
       document.getElementById('top3RoiSummary').textContent =
@@ -496,7 +675,7 @@
       document.getElementById('chapterRoiBars').innerHTML = roiList.map((c) => `
         <div class="bg-slate-950 border border-slate-800 rounded-xl p-3">
           <div class="flex justify-between text-xs mb-1.5">
-            <span class="font-medium text-slate-200 truncate pr-2">${c.chapter}</span>
+            <span class="font-medium text-slate-200 truncate pr-2">${escapeHtml(c.chapter)}</span>
             <span class="font-bold text-indigo-400">${c.weightagePercent}% (${c.totalMarks}m)</span>
           </div>
           <div class="w-full bg-slate-800 rounded-full h-1.5">
@@ -505,24 +684,124 @@
         </div>
       `).join('');
 
+      // Tab 1: Formulas / Named Reactions / Core Concepts
+      const formulas = data.key_formulas_or_concepts || [];
+      const formulasGrid = document.getElementById('formulasGrid');
+      if (formulas.length) {
+        formulasGrid.innerHTML = formulas.map((f) => `
+          <div class="print-card bg-slate-950 border border-slate-800 rounded-xl p-3.5 space-y-1">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-bold text-indigo-300">${escapeHtml(f.name)}</span>
+              ${f.frequency ? `<span class="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300">~${f.frequency}x</span>` : ''}
+            </div>
+            ${f.chapter ? `<p class="text-[10px] text-slate-400">${escapeHtml(f.chapter)}</p>` : ''}
+            <p class="text-xs text-slate-200 pt-1">${escapeHtml(f.expression_or_rule)}</p>
+          </div>
+        `).join('');
+        renderMath(formulasGrid);
+      } else {
+        formulasGrid.innerHTML = `<div class="col-span-full text-xs text-slate-500">Re-run analysis to populate recurring formulas / named reactions.</div>`;
+      }
+
+      // Tab 1: Topics & Sub-Topics Tree
+      const subtopicsTree = document.getElementById('subtopicsTree');
+      subtopicsTree.innerHTML = (data.clusters || []).slice(0, 16).map((c) => `
+        <div class="print-card bg-slate-950 border border-slate-800 rounded-xl p-3.5 space-y-2">
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <p class="text-[10px] font-semibold uppercase text-indigo-400">${escapeHtml(c.chapter || 'General')}</p>
+              <h4 class="text-xs sm:text-sm font-bold text-white">${escapeHtml(c.topic)}</h4>
+            </div>
+            <span class="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-bold shrink-0">${c.frequency || 1}x</span>
+          </div>
+          ${(c.sub_topics && c.sub_topics.length) ? `
+            <div class="flex flex-wrap gap-1.5">
+              ${c.sub_topics.map((st) => `<span class="text-[10px] px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300">${escapeHtml(st)}</span>`).join('')}
+            </div>
+          ` : ''}
+          ${c.examiner_trap ? `<p class="text-[11px] text-amber-300">⚠️ ${escapeHtml(c.examiner_trap)}</p>` : ''}
+        </div>
+      `).join('');
+
+      // Tab 1: Student Tips
+      const tips = data.student_tips || [];
+      document.getElementById('studentTipsList').innerHTML = tips.length
+        ? tips.map((t) => `<li>${escapeHtml(t)}</li>`).join('')
+        : `<li>Focus first on the top 3 chapters in the ROI bar above—they carry the highest share of board marks.</li>`;
+
+      // Tab 2: Mock Papers
+      renderMockPaper(activeMockSet);
+
+      // Tab 3: Clusters & Filter Dropdown
       const chapterFilter = document.getElementById('chapterFilter');
       chapterFilter.innerHTML = `<option value="ALL">All Chapters</option>` +
-        roiList.map((c) => `<option value="${c.chapter}">${c.chapter} (${c.weightagePercent}%)</option>`).join('');
-
+        roiList.map((c) => `<option value="${escapeHtml(c.chapter)}">${escapeHtml(c.chapter)} (${c.weightagePercent}%)</option>`).join('');
       renderClusters();
-      resultsSection.scrollIntoView({ behavior: 'smooth' });
     }
 
-    function escapeHtml(str) {
-      return String(str || '').replace(/[&<>"']/g, (m) => ({
-        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-      }[m]));
+    function renderMockPaper(setIdx) {
+      if (!currentAnalysis || !currentAnalysis.mock_sets || !currentAnalysis.mock_sets[setIdx]) return;
+      const set = currentAnalysis.mock_sets[setIdx];
+      const meta = currentAnalysis.batch_metadata || {};
+      const container = document.getElementById('mockPaperPreview');
+
+      container.innerHTML = `
+        <div class="text-center border-b border-slate-700 pb-4 space-y-1">
+          <p class="text-xs font-semibold uppercase tracking-wider text-indigo-400">CBSE 2026–27 Board Pattern • Set ${set.setNumber} of 5</p>
+          <h3 class="text-lg sm:text-xl font-bold text-white print-text-dark">${escapeHtml(meta.subject || 'Subject')} — Predicted PYQ Mock Paper</h3>
+          <div class="flex justify-center gap-6 text-xs text-slate-400 print-muted pt-1">
+            <span><strong>Time:</strong> 3 Hours</span>
+            <span><strong>Max Marks:</strong> ${set.totalMarks}</span>
+            <span><strong>Total Questions:</strong> ${set.totalQuestions}</span>
+          </div>
+          <p class="text-[11px] text-slate-500 pt-1">All questions are real repeated PYQs extracted from your uploaded papers.</p>
+        </div>
+        ${set.sections.map((sec) => `
+          <div class="space-y-3">
+            <h4 class="text-xs sm:text-sm font-bold uppercase tracking-wide text-indigo-300 border-b border-slate-800 pb-1.5">${escapeHtml(sec.name)} (${sec.questions.length} × ${sec.marks}m = ${sec.questions.length * sec.marks} marks)</h4>
+            <div class="space-y-2.5">
+              ${sec.questions.map((q) => `
+                <div class="print-card bg-slate-950/70 border border-slate-800 rounded-xl p-3 text-xs text-slate-200 print-text-dark flex justify-between gap-4">
+                  <div class="space-y-1">
+                    <p><strong class="text-white print-text-dark">Q${q.qNo}.</strong> ${escapeHtml(q.text)}</p>
+                    <p class="no-print text-[10px] text-slate-500">${escapeHtml(q.chapter)} ${q.year ? `• ${escapeHtml(q.year)}` : ''} • Repeated ~${q.freq}x</p>
+                  </div>
+                  <span class="font-bold text-slate-400 shrink-0">[${q.marks}m]</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `).join('')}
+      `;
+      renderMath(container);
     }
 
+    document.getElementById('printActiveSetBtn').addEventListener('click', () => {
+      if (!currentAnalysis || !currentAnalysis.mock_sets[activeMockSet]) return;
+      const set = currentAnalysis.mock_sets[activeMockSet];
+      const meta = currentAnalysis.batch_metadata || {};
+      const win = window.open('', '_blank');
+      win.document.write(`
+        <html><head><title>${escapeHtml(meta.subject || 'Subject')} — Mock Paper Set ${set.setNumber}</title>
+        <style>body{font-family:Georgia,serif;max-width:820px;margin:28px auto;line-height:1.55;color:#111;font-size:13px}h1,h2{text-align:center;margin:4px 0}.meta{display:flex;justify-content:space-between;border-top:2px solid #111;border-bottom:2px solid #111;padding:8px 0;margin:14px 0;font-weight:bold}.sec{margin-top:18px;font-weight:bold;text-transform:uppercase;border-bottom:1px solid #555;padding-bottom:3px}.q{margin:10px 0;display:flex;justify-content:space-between;gap:14px}</style>
+        </head><body>
+        <h1>CBSE BOARD PATTERN MOCK PAPER — SET ${set.setNumber}</h1>
+        <h2>Subject: ${escapeHtml(meta.subject || '')}</h2>
+        <div class="meta"><span>Time: 3 Hours</span><span>Questions: ${set.totalQuestions}</span><span>Max Marks: ${set.totalMarks}</span></div>
+        ${set.sections.map((sec) => `
+          <div class="sec">${escapeHtml(sec.name)} (${sec.questions.length} × ${sec.marks} = ${sec.questions.length * sec.marks} Marks)</div>
+          ${sec.questions.map((q) => `<div class="q"><div><strong>Q${q.qNo}.</strong> ${escapeHtml(q.text)}</div><div><strong>[${q.marks}]</strong></div></div>`).join('')}
+        `).join('')}
+        <script>window.onload=()=>window.print();<\/script>
+        </body></html>
+      `);
+      win.document.close();
+    });
+
+    // --- On-Demand Answers ---
     async function generateOnDemandAnswer(btn, targetId, questionText) {
       const box = document.getElementById(targetId);
       if (!box) return;
-
       if (box.dataset.loaded === 'true') {
         box.classList.toggle('hidden');
         return;
@@ -553,9 +832,7 @@
         box.dataset.loaded = 'true';
         box.innerHTML = `
           <div class="space-y-2 text-xs text-slate-200 print-text-dark">
-            <div class="flex items-center justify-between">
-              <span class="font-semibold text-emerald-400">Model Answer ${data.cached ? '(Instant Cache)' : ''}</span>
-            </div>
+            <span class="font-semibold text-emerald-400">Model Answer ${data.cached ? '(Instant Cache)' : ''}</span>
             <p class="whitespace-pre-line leading-relaxed">${escapeHtml(ans.answer)}</p>
             ${(ans.key_points && ans.key_points.length) ? `
               <ul class="list-disc list-inside text-slate-300 pt-2 border-t border-slate-800 space-y-1">
@@ -565,16 +842,9 @@
           </div>
         `;
         btn.textContent = 'Show / Hide Answer ▾';
-        if (window.renderMathInElement) {
-          renderMathInElement(box, {
-            delimiters: [
-              { left: '$$', right: '$$', display: true },
-              { left: '$', right: '$', display: false }
-            ]
-          });
-        }
+        renderMath(box);
       } catch (err) {
-        box.innerHTML = `<p class="text-xs text-amber-300">⚠️ ${escapeHtml(err.message)}. Free-tier limit may be temporarily reached—try again shortly.</p>`;
+        box.innerHTML = `<p class="text-xs text-amber-300">⚠️ ${escapeHtml(err.message)}.</p>`;
         btn.textContent = origText;
       } finally {
         btn.disabled = false;
@@ -592,14 +862,13 @@
         if ((c.frequency || 1) < minFreq) return false;
         if (activeImportance !== 'ALL' && (c.importance || '').toLowerCase() !== activeImportance.toLowerCase()) return false;
         if (query) {
-          const hay = `${c.topic} ${c.chapter} ${c.representative_question}`.toLowerCase();
+          const hay = `${c.topic} ${c.chapter} ${(c.sub_topics || []).join(' ')} ${c.representative_question}`.toLowerCase();
           if (!hay.includes(query)) return false;
         }
         return true;
       });
 
       document.getElementById('visibleCountLabel').textContent = `Showing ${filtered.length} concept cluster${filtered.length === 1 ? '' : 's'}`;
-
       const container = document.getElementById('clustersContainer');
       if (!filtered.length) {
         container.innerHTML = `<div class="text-center py-8 bg-slate-900/40 border border-slate-800 rounded-2xl text-xs text-slate-400">No clusters match this filter combination.</div>`;
@@ -614,16 +883,14 @@
 
         return `
           <article class="print-card bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-            <div class="flex flex-wrap items-start justify-between gap-2">
-              <div>
-                <div class="flex flex-wrap items-center gap-2 text-[11px] mb-1">
-                  <span class="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 font-semibold">${escapeHtml(c.chapter || 'General')}</span>
-                  <span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-bold">Asked ${c.frequency || 1}x</span>
-                  ${c.importance ? `<span class="px-2 py-0.5 rounded border border-slate-700 text-slate-300">${escapeHtml(c.importance)} Priority</span>` : ''}
-                </div>
-                <h4 class="print-text-dark text-base font-bold text-white">${idx + 1}. ${escapeHtml(c.topic)}</h4>
-                <p class="print-muted text-xs text-slate-400 mt-0.5">Years: ${(c.years_appeared || []).join(', ') || '—'}</p>
+            <div>
+              <div class="flex flex-wrap items-center gap-2 text-[11px] mb-1">
+                <span class="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 font-semibold">${escapeHtml(c.chapter || 'General')}</span>
+                <span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-bold">Asked ${c.frequency || 1}x</span>
+                ${c.importance ? `<span class="px-2 py-0.5 rounded border border-slate-700 text-slate-300">${escapeHtml(c.importance)} Priority</span>` : ''}
               </div>
+              <h4 class="print-text-dark text-base font-bold text-white">${idx + 1}. ${escapeHtml(c.topic)}</h4>
+              ${(c.sub_topics && c.sub_topics.length) ? `<p class="text-[11px] text-slate-400 mt-0.5">Sub-topics: ${c.sub_topics.map(escapeHtml).join(' • ')}</p>` : ''}
             </div>
 
             <div class="bg-slate-950/80 border border-slate-800/90 rounded-xl p-3.5 text-xs text-slate-200 print-text-dark">
@@ -631,10 +898,7 @@
             </div>
 
             <div>
-              <button
-                onclick="generateOnDemandAnswer(this, '${repId}', ${JSON.stringify(c.representative_question)})"
-                class="no-print px-3.5 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-xs font-semibold text-indigo-300 transition"
-              >
+              <button onclick="generateOnDemandAnswer(this, '${repId}', ${JSON.stringify(c.representative_question)})" class="no-print px-3.5 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-xs font-semibold text-indigo-300 transition">
                 ✨ Generate Model Answer
               </button>
               <div id="${repId}" class="answer-drawer hidden mt-2 bg-slate-950 border border-slate-800 rounded-xl p-4"></div>
@@ -651,10 +915,7 @@
                     return `
                       <div class="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2">
                         <p class="text-xs text-slate-200"><span class="font-bold text-indigo-400">[${mq.year || '—'} • ${mq.marks || 0}m]</span> ${escapeHtml(mq.text)}</p>
-                        <button
-                          onclick="generateOnDemandAnswer(this, '${subId}', ${JSON.stringify(mq.text)})"
-                          class="text-[11px] font-semibold text-indigo-400 hover:text-indigo-300"
-                        >
+                        <button onclick="generateOnDemandAnswer(this, '${subId}', ${JSON.stringify(mq.text)})" class="text-[11px] font-semibold text-indigo-400 hover:text-indigo-300">
                           ✨ Generate Answer
                         </button>
                         <div id="${subId}" class="hidden bg-slate-900 border border-slate-800 rounded-lg p-3"></div>
@@ -667,16 +928,31 @@
           </article>
         `;
       }).join('');
-
-      if (window.renderMathInElement) {
-        renderMathInElement(container, {
-          delimiters: [
-            { left: '$$', right: '$$', display: true },
-            { left: '$', right: '$', display: false }
-          ]
-        });
-      }
+      renderMath(container);
     }
+
+    // --- Tab & Filter Listeners ---
+    document.querySelectorAll('.main-tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.main-tab-btn').forEach((b) => {
+          b.className = 'main-tab-btn px-4 py-2 rounded-xl text-xs font-semibold bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800';
+        });
+        btn.className = 'main-tab-btn px-4 py-2 rounded-xl text-xs font-semibold bg-indigo-600 text-white';
+        document.querySelectorAll('.tab-panel').forEach((p) => p.classList.add('hidden'));
+        document.getElementById(`tab-${btn.dataset.tab}`).classList.remove('hidden');
+      });
+    });
+
+    document.querySelectorAll('.set-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.set-btn').forEach((b) => {
+          b.className = 'set-btn px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 text-slate-300 hover:bg-slate-700';
+        });
+        btn.className = 'set-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 text-white';
+        activeMockSet = parseInt(btn.dataset.set, 10) || 0;
+        renderMockPaper(activeMockSet);
+      });
+    });
 
     document.querySelectorAll('.imp-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -692,26 +968,23 @@
     document.getElementById('chapterFilter').addEventListener('change', renderClusters);
     document.getElementById('freqFilter').addEventListener('change', renderClusters);
     document.getElementById('searchInput').addEventListener('input', renderClusters);
-
     document.getElementById('exportStudyGuideBtn').addEventListener('click', () => window.print());
-    document.getElementById('exportMockPaperBtn').addEventListener('click', () => {
-      if (!currentAnalysis) return;
-      const meta = currentAnalysis.batch_metadata || {};
-      const topQuestions = (currentAnalysis.clusters || []).slice(0, 15);
-      const win = window.open('', '_blank');
-      win.document.write(`
-        <html><head><title>Predicted Mock Paper — ${meta.subject || ''}</title>
-        <style>body{font-family:Georgia,serif;max-width:800px;margin:30px auto;line-height:1.6;color:#111}h1,h2{text-align:center;margin:4px 0}.meta{display:flex;justify-content:space-between;border-top:2px solid #111;border-bottom:2px solid #111;padding:8px 0;margin:16px 0;font-weight:bold}.q{margin-bottom:14px}</style>
-        </head><body>
-        <h1>${meta.board_or_university || 'BOARD'} PREDICTED MOCK QUESTION PAPER</h1>
-        <h2>Subject: ${meta.subject || ''}</h2>
-        <div class="meta"><span>Time: 3 Hours</span><span>High-Probability PYQ Selection</span></div>
-        ${topQuestions.map((c, i) => `<div class="q"><strong>Q${i + 1}.</strong> ${c.representative_question || c.topic}</div>`).join('')}
-        <script>window.onload=()=>window.print();<\/script>
-        </body></html>
-      `);
-      win.document.close();
+    document.getElementById('clearSavedReportBtn').addEventListener('click', () => {
+      localStorage.removeItem(REPORT_STORAGE_KEY);
+      currentAnalysis = null;
+      resultsSection.classList.add('hidden');
     });
+
+    // --- Restore last report from localStorage on load ---
+    try {
+      const saved = localStorage.getItem(REPORT_STORAGE_KEY);
+      if (saved) {
+        currentAnalysis = JSON.parse(saved);
+        renderDashboard(currentAnalysis);
+      }
+    } catch {
+      // Ignore corrupt cache
+    }
 
     loadCloudPapers();
     renderVault();
