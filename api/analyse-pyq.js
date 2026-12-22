@@ -1,5 +1,5 @@
 // api/analyse-pyq.js — Vercel Serverless Function
-// Handles PYQ extraction, listing saved papers, clustering,
+// Handles PYQ extraction, listing saved papers, detailed report + clustering,
 // on-demand answer generation + caching, and Gemini -> Groq failover.
 
 const crypto = require("crypto");
@@ -253,6 +253,24 @@ const EXTRACT_SCHEMA = {
 const CLUSTER_SCHEMA = {
   type: "object",
   properties: {
+    executive_summary: { type: "string" },
+    key_formulas_or_concepts: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          name: { type: "string" },
+          chapter: { type: "string" },
+          expression_or_rule: { type: "string" },
+          frequency: { type: "integer" },
+        },
+        required: ["name", "expression_or_rule"],
+      },
+    },
+    student_tips: {
+      type: "array",
+      items: { type: "string" },
+    },
     clusters: {
       type: "array",
       items: {
@@ -260,16 +278,17 @@ const CLUSTER_SCHEMA = {
         properties: {
           topic: { type: "string" },
           chapter: { type: "string" },
+          sub_topics: { type: "array", items: { type: "string" } },
           frequency: { type: "integer" },
           years_appeared: { type: "array", items: { type: "string" } },
           importance: { type: "string" },
+          examiner_trap: { type: "string" },
           representative_question: { type: "string" },
           question_indices: { type: "array", items: { type: "integer" } },
         },
         required: ["topic", "frequency", "representative_question"],
       },
     },
-    summary: { type: "string" },
   },
   required: ["clusters"],
 };
@@ -376,14 +395,20 @@ export default async function handler(req, res) {
       return res.status(200).json({ cached: false, ...result.data });
     }
 
-    // 2) CLUSTER
+    // 2) CLUSTER + DETAILED REPORT (Topics, Sub-topics, Formulas/Concepts, Student Tips)
     if (action === "cluster") {
       const { questions, subject, model } = body;
       if (!Array.isArray(questions) || questions.length === 0) {
         throw new HttpError(400, "Missing questions array for clustering");
       }
 
-      const prompt = `Group these ${subject || "exam"} previous-year questions into high-yield repeated topic clusters, count frequency, note years appeared, and rank importance (High/Medium/Low).\n\nQuestions:\n${JSON.stringify(questions)}`;
+      const prompt = `Analyze these ${subject || "exam"} previous-year questions and produce a DETAILED EXAM INTELLIGENCE REPORT:
+1. executive_summary: A concise 3-4 sentence overview of the exam pattern, highest-weightage units, and repeated trends.
+2. key_formulas_or_concepts: Top 8-12 most repeated formulas (for Physics/Maths) OR named reactions/reagents/key rules/exceptions (for Chemistry/Biology), with chapter, expression_or_rule, and frequency count.
+3. student_tips: 5-7 specific, actionable exam preparation tips and high-ROI study order based strictly on these papers (where students lose marks, what to master first).
+4. clusters: Group repeated questions into high-yield topic clusters. Include specific sub_topics inside each cluster, frequency count, years_appeared, importance (High/Medium/Low), a short examiner_trap note, representative_question, and question_indices.
+
+Questions:\n${JSON.stringify(questions)}`;
 
       const result = await callGemini({
         model,
