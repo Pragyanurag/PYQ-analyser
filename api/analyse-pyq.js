@@ -1,6 +1,8 @@
 // api/analyse-pyq.js — Vercel Serverless Function
-// Handles PYQ extraction, clustering, answer generation, Supabase caching,
-// and automatic Gemini -> Groq failover on 503/429/404 errors.
+// Handles PYQ extraction, listing saved papers, clustering,
+// on-demand answer generation + caching, and Gemini -> Groq failover.
+
+const crypto = require("crypto");
 
 const GEMINI_KEY = process.env.GEMINI_API_KEY;
 const SUPABASE_URL = process.env.SUPABASE_URL;
@@ -18,6 +20,13 @@ function setCors(res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+}
+
+function hashQuestion(text, subject = "") {
+  return crypto
+    .createHash("sha256")
+    .update(`${subject.trim().toLowerCase()}::${text.trim().toLowerCase()}`)
+    .digest("hex");
 }
 
 function parseModelJson(raw) {
@@ -194,7 +203,6 @@ async function callGemini({ model, prompt, schema, maxOutputTokens = 8192, think
     }
   }
 
-  // All Gemini models hit 503/429/404 -> automatically fall back to Groq
   if (GROQ_KEY) {
     console.warn(`Gemini unavailable (${lastError}), falling back to Groq...`);
     return await callGroq(prompt, schema);
@@ -299,6 +307,25 @@ export default async function handler(req, res) {
     const body = typeof req.body === "string" ? JSON.parse(req.body) : req.body || {};
     const action = body.action || "extract";
 
+    // 0) LIST SAVED PAPERS (Cloud Supabase)
+    if (action === "list") {
+      const rows = await supabaseFetch(
+        `/rest/v1/cached_papers?select=sha256_hash,filename,subject,board,exam_year&order=exam_year.desc`
+      );
+      return res.status(200).json({ papers: rows || [] });
+    }
+
+    // 0b) FETCH ONE SAVED PAPER BY HASH
+    if (action === "get_paper") {
+      const { sha256_hash } = body;
+      if (!sha256_hash) throw new HttpError(400, "Missing sha256_hash");
+      const rows = await supabaseFetch(
+        `/rest/v1/cached_papers?sha256_hash=eq.${encodeURIComponent(sha256_hash)}&select=sha256_hash,filename,extracted_json`
+      );
+      if (!rows || rows.length === 0) throw new HttpError(404, "Paper not found in Supabase");
+      return res.status(200).json(rows[0]);
+    }
+
     // 1) EXTRACT
     if (action === "extract") {
       const { sha256_hash, filename, raw_text, text, model } = body;
@@ -366,15 +393,62 @@ export default async function handler(req, res) {
       return res.status(200).json(result.data);
     }
 
-    // 3) ANSWERS
+    // 3) ANSWERS (with optional Supabase cache lookup/save)
     if (action === "answers") {
       const { questions, subject, model } = body;
       if (!Array.isArray(questions) || questions.length === 0) {
         throw new HttpError(400, "Missing questions array for answers");
       }
 
-      const prompt = `Write concise, accurate, step-by-step exam-ready solutions and key points for these ${subject || "exam"} questions.\n\nQuestions:\n${JSON.stringify(questions)}`;
+      // Single on-demand question cache check
+      if (questions.length === 1) {
+        const qItem = questions[0];
+        const qText = typeof qItem === "string" ? qItem : qItem.text || qItem.question || "";
+        const qHash = hashQuestion(qText, subject || "");
 
+        try {
+          const cached = await supabaseFetch(
+            `/rest/v1/cached_answers?question_hash=eq.${encodeURIComponent(qHash)}&select=answer_json`
+          );
+          if (cached && cached.length > 0 && cached[0].answer_json) {
+            return res.status(200).json({ cached: true, answers: [cached[0].answer_json] });
+          }
+        } catch {
+          // Table might not exist yet; continue without breaking
+        }
+
+        const prompt = `Write a concise, accurate, step-by-step exam-ready solution and key points for this ${subject || "exam"} question.\n\nQuestion:\n${qText}`;
+        const result = await callGemini({
+          model,
+          prompt,
+          schema: ANSWERS_SCHEMA,
+          maxOutputTokens: 2048,
+          thinkingLevel: "low",
+        });
+
+        const ansObj = result.data?.answers?.[0];
+        if (ansObj) {
+          try {
+            await supabaseFetch(`/rest/v1/cached_answers?on_conflict=question_hash`, {
+              method: "POST",
+              headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+              body: JSON.stringify({
+                question_hash: qHash,
+                subject: subject || null,
+                question_text: qText.slice(0, 1000),
+                answer_json: ansObj,
+              }),
+            });
+          } catch {
+            // Non-blocking if cached_answers table isn't created yet
+          }
+        }
+
+        return res.status(200).json({ cached: false, ...(result.data || { answers: [] }) });
+      }
+
+      // Batch fallback (if called with multiple questions)
+      const prompt = `Write concise, accurate, step-by-step exam-ready solutions and key points for these ${subject || "exam"} questions.\n\nQuestions:\n${JSON.stringify(questions)}`;
       const result = await callGemini({
         model,
         prompt,
