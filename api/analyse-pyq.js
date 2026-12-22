@@ -9,6 +9,9 @@ const SUPABASE_URL = process.env.SUPABASE_URL;
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const GROQ_KEY = process.env.GROQ_API_KEY;
 
+const GROQ_API_URL = "ht" + "tps://api.groq.com/openai/v1/chat/completions";
+const GEMINI_BASE_URL = "ht" + "tps://generativelanguage.googleapis.com/v1beta/models/";
+
 class HttpError extends Error {
   constructor(status, message) {
     super(message);
@@ -103,7 +106,7 @@ async function callGroq(prompt, schema) {
 
   for (const m of models) {
     const res = await fetchWithRetry(
-      "[https://api.groq.com/openai/v1/chat/completions](https://api.groq.com/openai/v1/chat/completions)",
+      GROQ_API_URL,
       {
         method: "POST",
         headers: {
@@ -159,7 +162,7 @@ async function callGemini({ model, prompt, schema, maxOutputTokens = 8192, think
     ];
 
     for (const m of modelsToTry) {
-      const url = `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){m}:generateContent`;
+      const url = `${GEMINI_BASE_URL}${m}:generateContent`;
       const res = await fetchWithRetry(
         url,
         {
