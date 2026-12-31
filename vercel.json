@@ -1,0 +1,7 @@
+{
+  "functions": {
+    "api/analyse-pyq.js": {
+      "maxDuration": 60
+    }
+  }
+}

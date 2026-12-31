@@ -387,6 +387,107 @@ function normalizeKey(str) {
 }
 
 // ---------- Route Handler ----------
+function splitPaperIntoChunks(text, targetChunkSize = 5500) {
+  const cleaned = String(text || "").trim();
+  if (!cleaned) return [];
+  if (cleaned.length <= targetChunkSize + 500) return [cleaned];
+
+  // Prefer splitting on PDF.js page markers (`--- PAGE N ---`) so questions stay intact
+  const pageParts = cleaned.split(/(?=--- PAGE \d+ ---)/i).filter((p) => p.trim());
+  const chunks = [];
+
+  if (pageParts.length > 1) {
+    let current = "";
+    for (const part of pageParts) {
+      if (part.length > targetChunkSize + 500) {
+        if (current.trim()) {
+          chunks.push(current.trim());
+          current = "";
+        }
+        // Sub-split an unusually long single page by paragraph/line
+        let pos = 0;
+        while (pos < part.length) {
+          let end = Math.min(pos + targetChunkSize, part.length);
+          if (end < part.length) {
+            const nl = part.lastIndexOf("\n", end);
+            const sp = part.lastIndexOf(" ", end);
+            if (nl > pos + targetChunkSize * 0.6) end = nl;
+            else if (sp > pos + targetChunkSize * 0.6) end = sp;
+          }
+          const slice = part.slice(pos, end).trim();
+          if (slice) chunks.push(slice);
+          pos = end;
+        }
+        continue;
+      }
+
+      if (current && current.length + part.length > targetChunkSize) {
+        chunks.push(current.trim());
+        current = part;
+      } else {
+        current = current ? `${current}\n${part}` : part;
+      }
+    }
+    if (current.trim()) chunks.push(current.trim());
+    return chunks;
+  }
+
+  // Fallback: split plain text on newline/space boundaries
+  let pos = 0;
+  while (pos < cleaned.length) {
+    let end = Math.min(pos + targetChunkSize, cleaned.length);
+    if (end < cleaned.length) {
+      const nl = cleaned.lastIndexOf("\n", end);
+      const sp = cleaned.lastIndexOf(" ", end);
+      if (nl > pos + targetChunkSize * 0.6) end = nl;
+      else if (sp > pos + targetChunkSize * 0.6) end = sp;
+    }
+    const slice = cleaned.slice(pos, end).trim();
+    if (slice) chunks.push(slice);
+    pos = end;
+  }
+  return chunks;
+}
+
+function mergeExtractedResults(chunkResults, fallbackSubject = "General") {
+  const mergedPaper = {
+    subject: fallbackSubject,
+    exam_year: null,
+    board_or_exam: "",
+    total_marks: null,
+  };
+  const mergedQuestions = [];
+  const seenKeys = new Set();
+
+  for (const res of chunkResults) {
+    const p = res?.paper || {};
+    if (p.subject && (!mergedPaper.subject || mergedPaper.subject === fallbackSubject)) {
+      mergedPaper.subject = p.subject;
+    }
+    if (p.exam_year && !mergedPaper.exam_year) {
+      mergedPaper.exam_year = p.exam_year;
+    }
+    if (p.board_or_exam && !mergedPaper.board_or_exam) {
+      mergedPaper.board_or_exam = p.board_or_exam;
+    }
+    if (p.total_marks && !mergedPaper.total_marks) {
+      mergedPaper.total_marks = p.total_marks;
+    }
+
+    const qs = Array.isArray(res?.questions) ? res.questions : [];
+    for (const q of qs) {
+      const text = String(q?.text || "").trim();
+      if (!text) continue;
+      const key = `${String(q?.q_no || "").trim().toLowerCase()}::${text.toLowerCase().replace(/\s+/g, " ").slice(0, 70)}`;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      mergedQuestions.push(q);
+    }
+  }
+
+  return { paper: mergedPaper, questions: mergedQuestions };
+}
+
 export default async function handler(req, res) {
   setCors(res);
 
@@ -440,24 +541,41 @@ export default async function handler(req, res) {
         throw new HttpError(400, "Missing paper text for extraction");
       }
 
-      const prompt = `Extract all exam paper metadata and every question accurately from this previous-year question paper (${paperName}).
+      const chunks = splitPaperIntoChunks(paperText, 5500);
+      const chunkResults = [];
+
+      for (let i = 0; i < chunks.length; i++) {
+        const chunkPrompt = `Extract all exam paper metadata (if visible in this section) and every complete question accurately from part ${i + 1} of ${chunks.length} of this previous-year question paper (${paperName}).
 Rules:
 - Put the ACTUAL official syllabus chapter/unit name in "chapter" (e.g., "Solutions", "Electrochemistry", "Biomolecules"), NEVER section headers like "Section A", "Section B", "Section C", "Section D", or "Section E". Put section headers in "section".
 - Preserve all numerical values, units, and sub-parts.
 - Format all mathematical/physics/chemistry formulas, equations, Greek symbols (e.g., $\\Omega$, $\\Lambda_m$, $\\Delta T_b$, $\\alpha$, $\\beta$), subscripts, superscripts, ions, and fractions using standard LaTeX ($...$ for inline, $$...$$ for display equations).
 
-${paperText}`;
+${chunks[i]}`;
 
-      const result = await callGemini({
-        model,
-        prompt,
-        schema: EXTRACT_SCHEMA,
-        maxOutputTokens: 8192,
-        thinkingLevel: "low",
-      });
+        const chunkRes = await callGemini({
+          model,
+          prompt: chunkPrompt,
+          schema: EXTRACT_SCHEMA,
+          maxOutputTokens: 4096,
+          task: "pyq-extract",
+        });
 
-      if (sha256_hash && result.data) {
-        const paper = result.data.paper || {};
+        if (chunkRes?.data) {
+          chunkResults.push(chunkRes.data);
+        }
+      }
+
+      if (chunkResults.length === 0) {
+        throw new HttpError(502, "No extractable questions were returned from the central router.");
+      }
+
+      const mergedData = chunks.length === 1
+        ? chunkResults[0]
+        : mergeExtractedResults(chunkResults);
+
+      if (sha256_hash && mergedData) {
+        const paper = mergedData.paper || {};
         await supabaseFetch(`/rest/v1/cached_papers?on_conflict=sha256_hash`, {
           method: "POST",
           headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
@@ -466,12 +584,12 @@ ${paperText}`;
             file_name: paperName || null,
             subject: paper.subject || null,
             exam_year: paper.exam_year || null,
-            extracted_json: result.data,
+            extracted_json: mergedData,
           }),
         });
       }
 
-      return res.status(200).json({ cached: false, ...result.data });
+      return res.status(200).json({ cached: false, chunks_processed: chunks.length, ...mergedData });
     }
 
     // 2) CLUSTER + DETAILED REPORT (compact payload for Groq 8,000 TPM limit)
