@@ -30,6 +30,10 @@ function hashQuestion(text, subject = "") {
     .digest("hex");
 }
 
+function sanitizeJsonBackslashes(raw) {
+  return String(raw).replace(/\\(?!["\\/bfnrt]|u[0-9a-fA-F]{4})/g, "\\\\");
+}
+
 function parseModelJson(raw) {
   if (!raw || typeof raw !== "string") {
     throw new HttpError(502, "Model returned empty response");
@@ -41,12 +45,21 @@ function parseModelJson(raw) {
   try {
     return JSON.parse(cleaned);
   } catch {
-    const start = cleaned.indexOf("{");
-    const end = cleaned.lastIndexOf("}");
-    if (start !== -1 && end !== -1 && end > start) {
-      return JSON.parse(cleaned.slice(start, end + 1));
+    try {
+      return JSON.parse(sanitizeJsonBackslashes(cleaned));
+    } catch {
+      const start = cleaned.indexOf("{");
+      const end = cleaned.lastIndexOf("}");
+      if (start !== -1 && end !== -1 && end > start) {
+        const slice = cleaned.slice(start, end + 1);
+        try {
+          return JSON.parse(slice);
+        } catch {
+          return JSON.parse(sanitizeJsonBackslashes(slice));
+        }
+      }
+      throw new HttpError(502, `Invalid JSON from model: ${cleaned.slice(0, 180)}`);
     }
-    throw new HttpError(502, `Invalid JSON from model: ${cleaned.slice(0, 180)}`);
   }
 }
 
