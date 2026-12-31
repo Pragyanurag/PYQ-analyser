@@ -886,7 +886,8 @@ ${JSON.stringify(compactQs)}`;
     throw new HttpError(400, `Unknown action: ${action}`);
   } catch (err) {
     const status = err instanceof HttpError ? err.status : 500;
+    const message = (err && err.message) ? String(err.message) : "Internal server error";
     console.error("analyse-pyq error:", err);
-    return res.status(status).json({ error: err.message || "Internal server error" });
+    return res.status(status).json({ error: message });
   }
 }
