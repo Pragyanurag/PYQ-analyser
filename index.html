@@ -715,8 +715,13 @@
             body: JSON.stringify({ query, mode: 'pdf', maxResults: 6 })
           });
           const wsData = await wsRes.json().catch(() => ({}));
-          if (wsRes.status === 503) {
-            showLookupCard(escapeHtml(wsData.notice || 'Search service temporarily unavailable. Please upload the PDF manually below.'), 'amber');
+          if (!wsRes.ok || wsData.ok === false) {
+            const msg = wsData.error || wsData.notice || `Web search failed (HTTP ${wsRes.status}).`;
+            showLookupCard(
+              `<p class="text-amber-300 font-medium">Search error (HTTP ${wsRes.status}): ${escapeHtml(msg)}</p>
+               <p class="text-slate-400">You can still drag &amp; drop the PDF below to verify &amp; cache it.</p>`,
+              wsRes.status === 503 ? 'amber' : 'rose'
+            );
             return;
           }
           const directPdfs = Array.isArray(wsData.direct_pdfs) ? wsData.direct_pdfs : [];
@@ -725,6 +730,9 @@
             candidatePdfUrl = directPdfs[0].url;
           } else if (landingPages.length > 0 && landingPages[0].url) {
             landingUrl = landingPages[0].url;
+          } else if (wsData.notice) {
+            showLookupCard(`<p class="text-amber-300 font-medium">${escapeHtml(wsData.notice)}</p>`, 'amber');
+            return;
           }
         }
 
@@ -757,16 +765,18 @@
           landingUrl = landingUrl || candidatePdfUrl;
         }
 
-        // Clean fallback card when auto-download is blocked or only landing pages are returned
-        const sourceLinkHtml = landingUrl
-          ? `<a href="${escapeHtml(landingUrl)}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold inline-block">Open Source Page</a>`
-          : `<span class="text-slate-400">No direct URL found</span>`;
-
-        showLookupCard(`
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <p class="text-amber-300 font-medium">Auto-download blocked by source → ${sourceLinkHtml} → Drag &amp; Drop PDF below (it will auto-verify &amp; cache for everyone).</p>
-          </div>
-        `, 'amber');
+        // Clean fallback card when auto-download is blocked or no direct URL was returned
+        if (landingUrl) {
+          showLookupCard(`
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <p class="text-amber-300 font-medium">Auto-download blocked by source → <a href="${escapeHtml(landingUrl)}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold inline-block">Open Source Page</a> → Drag &amp; Drop PDF below (it will auto-verify &amp; cache for everyone).</p>
+            </div>
+          `, 'amber');
+        } else {
+          showLookupCard(`
+            <p class="text-amber-300 font-medium">No verified PDF or direct download URL was returned for <strong>${escapeHtml(subject)} ${escapeHtml(String(year))}</strong>. Try broadening the search (clear Set/Shift) or drag &amp; drop the PDF below.</p>
+          `, 'amber');
+        }
       } catch (err) {
         showLookupCard(`Lookup error: ${escapeHtml(err.message)}. You can still drag &amp; drop the PDF below.`, 'rose');
       } finally {
@@ -1060,7 +1070,7 @@
               action: 'extract',
               sha256_hash: doc.sha256,
               file_name: doc.fileName,
-              raw_text: doc.text || doc.rawText || ''
+              raw_text: doc.extractedText || doc.text || doc.rawText || ''
             })
           });
           const data = await res.json();

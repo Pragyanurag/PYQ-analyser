@@ -53,7 +53,18 @@ export default async function handler(req, res) {
     }
 
     const data = await upstream.json().catch(() => ({}));
-    return res.status(upstream.ok ? 200 : upstream.status).json(data);
+    if (!upstream.ok) {
+      return res.status(upstream.status).json({
+        ok: false,
+        status: upstream.status,
+        results: [],
+        direct_pdfs: [],
+        landing_pages: [],
+        error: data?.error || data?.notice || `Search router returned HTTP ${upstream.status}.`,
+        notice: data?.notice || data?.error || `Search router returned HTTP ${upstream.status}.`,
+      });
+    }
+    return res.status(200).json(data);
   } catch (err) {
     console.error("web-search proxy error:", err?.message || err);
     return res.status(503).json({

@@ -423,9 +423,9 @@ export default async function handler(req, res) {
 
     // 1) EXTRACT
     if (action === "extract") {
-      const { sha256_hash, filename, file_name, raw_text, text, model } = body;
+      const { sha256_hash, filename, file_name, raw_text, text, extractedText, model } = body;
       const paperName = file_name || filename || "paper.pdf";
-      const paperText = raw_text || text || "";
+      const paperText = raw_text || text || extractedText || "";
 
       if (sha256_hash) {
         const cached = await supabaseFetch(
