@@ -7,14 +7,18 @@
  <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css" />
-  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css" crossorigin="anonymous" />
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js" crossorigin="anonymous"></script>
   <script>
-   pdfjsLib.GlobalWorkerOptions.workerSrc =
-      '[https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js](https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js)';
+    pdfjsLib.GlobalWorkerOptions.workerSrc =
+      'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
   </script>
   <style>
+    .katex-display { overflow-x: auto; overflow-y: hidden; padding: 4px 0; margin: 0.4em 0; }
+    details.chapter-card > summary { list-style: none; }
+    details.chapter-card > summary::-webkit-details-marker { display: none; }
+    details.chapter-card[open] .chapter-chevron { transform: rotate(180deg); }
     @media print {
       body { background: #ffffff !important; color: #000000 !important; }
       .no-print { display: none !important; }
@@ -25,6 +29,19 @@
         break-inside: avoid;
         margin-bottom: 12px;
       }
+      .chapter-card {
+        background: #ffffff !important;
+        color: #111827 !important;
+        border: 1px solid #9ca3af !important;
+        break-before: page;
+        page-break-before: always;
+        margin-bottom: 16px;
+      }
+      .chapter-card:first-of-type {
+        break-before: auto;
+        page-break-before: auto;
+      }
+      .chapter-body { display: block !important; }
       .print-text-dark { color: #111827 !important; }
       .print-muted { color: #4b5563 !important; }
       .answer-drawer { display: block !important; }
@@ -71,6 +88,27 @@
       <div id="cloudPapersList" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
         <div class="col-span-full text-xs text-slate-500 py-3">Loading saved papers from Supabase...</div>
       </div>
+    </section>
+
+    <!-- Tier 1 Paper Lookup (Self-Healing: Catalog -> Web Search -> Fetch PDF -> Manual Fallback) -->
+    <section class="no-print bg-slate-900/60 border border-slate-800 rounded-2xl p-5 space-y-3">
+      <div>
+        <h2 class="text-sm font-bold text-white">Find Official Past Paper (Catalog → Self-Healing Lookup)</h2>
+        <p class="text-xs text-slate-400">Checks verified cloud storage first. If missing, searches official sources and auto-fetches verified PDFs.</p>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+        <select id="lookupExam" class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-200">
+          <option value="cbse_12">CBSE Class 12</option>
+          <option value="jee_main">JEE Main</option>
+        </select>
+        <input id="lookupSubject" type="text" placeholder="Subject (e.g. Chemistry)" value="Chemistry" class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-200" />
+        <input id="lookupYear" type="number" min="2015" max="2030" placeholder="Year (e.g. 2024)" value="2024" class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-200" />
+        <input id="lookupShift" type="text" placeholder="Set / Shift (optional)" class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-200" />
+        <button id="lookupPaperBtn" type="button" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white transition">
+          Find Paper
+        </button>
+      </div>
+      <div id="lookupResultBox" class="hidden rounded-xl border border-slate-800 bg-slate-950 p-3.5 text-xs text-slate-200 space-y-2"></div>
     </section>
 
     <!-- Bulk Dropzone -->
@@ -158,42 +196,56 @@
         </button>
       </div>
 
-      <!-- TAB 1: DETAILED REPORT -->
+      <!-- TAB 1: DETAILED REPORT (DEEP CHAPTER-BY-CHAPTER ANALYSIS) -->
       <div id="tab-report" class="tab-panel space-y-6">
-        <!-- Executive Summary -->
-        <div id="execSummaryCard" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-2">
-          <h3 class="text-sm font-bold text-white">Executive Pattern Summary</h3>
-          <p id="execSummaryText" class="text-xs sm:text-sm text-slate-300 leading-relaxed"></p>
-        </div>
-
-        <!-- Chapter ROI Bar -->
-        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+        <!-- High-Level Topic & Pattern Overview -->
+        <div id="execSummaryCard" class="print-card bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h3 class="text-sm font-bold text-white">📊 Chapter ROI Weightage</h3>
-            <span id="top3RoiSummary" class="text-xs font-semibold text-emerald-400"></span>
+            <h3 class="text-sm sm:text-base font-bold text-white print-text-dark">Executive Topic &amp; Pattern Overview</h3>
+            <span id="syllabusSourceBadge" class="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">Official Syllabus Order</span>
           </div>
-          <div id="chapterRoiBars" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5"></div>
+          <p id="execSummaryText" class="text-xs sm:text-sm text-slate-300 print-text-dark leading-relaxed"></p>
+          <div id="overviewStatsGrid" class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2"></div>
         </div>
 
-        <!-- Recurring Formulas / Named Reactions / Core Concepts -->
-        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+        <!-- Cross-Chapter Formulas / Named Reactions / Core Concepts -->
+        <div class="print-card bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
           <div>
-            <h3 class="text-sm font-bold text-white">🧪 Most Asked Formulas / Named Reactions / Core Concepts</h3>
-            <p class="text-xs text-slate-400 mt-0.5">Auto-adapts to formulas for Physics/Maths or named reactions &amp; rules for Chemistry/Biology.</p>
+            <h3 class="text-sm font-bold text-white print-text-dark">🧪 Most Asked Formulas / Named Reactions / Core Concepts</h3>
+            <p class="text-xs text-slate-400 print-muted mt-0.5">Rendered in KaTeX LaTeX — auto-adapts across Physics, Chemistry, Maths &amp; Biology.</p>
           </div>
           <div id="formulasGrid" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
         </div>
 
-        <!-- Topics & Sub-Topics Priority Tree -->
-        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
-          <h3 class="text-sm font-bold text-white">🎯 Priority Topics &amp; Sub-Topics (Most Repeated First)</h3>
-          <div id="subtopicsTree" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
+        <!-- Chapter-by-Chapter Analysis Controls -->
+        <div class="no-print bg-slate-900/80 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 class="text-sm sm:text-base font-bold text-white">📚 Chapter-by-Chapter Analysis (Official Unit Order)</h3>
+            <p id="chapterAnalysisStatus" class="text-xs text-slate-400 mt-0.5">Structured in official syllabus order with 1–2 representative example questions per chapter.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="expandAllChaptersBtn" type="button" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 transition">
+              Expand All
+            </button>
+            <button id="collapseAllChaptersBtn" type="button" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 transition">
+              Collapse All
+            </button>
+            <button id="generateAllChaptersBtn" type="button" class="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white transition">
+              ✨ Generate Deep Analysis (All Units)
+            </button>
+          </div>
         </div>
 
+        <!-- Chapter-by-Chapter Container -->
+        <div id="chapterAnalysisContainer" class="space-y-4"></div>
+
+        <!-- Unclassified Bucket (so no extracted question is silently dropped) -->
+        <div id="unclassifiedBucket" class="hidden print-card bg-amber-950/20 border border-amber-500/35 rounded-2xl p-5 space-y-3"></div>
+
         <!-- Student Prep Tips -->
-        <div class="bg-emerald-950/25 border border-emerald-500/30 rounded-2xl p-5 space-y-3">
-          <h3 class="text-sm font-bold text-emerald-300">💡 Actionable Student Prep Tips</h3>
-          <ul id="studentTipsList" class="list-disc list-inside space-y-1.5 text-xs sm:text-sm text-slate-200"></ul>
+        <div class="print-card bg-emerald-950/25 border border-emerald-500/30 rounded-2xl p-5 space-y-3">
+          <h3 class="text-sm font-bold text-emerald-300 print-text-dark">💡 Actionable Student Prep Tips</h3>
+          <ul id="studentTipsList" class="list-disc list-inside space-y-1.5 text-xs sm:text-sm text-slate-200 print-text-dark"></ul>
         </div>
       </div>
 
@@ -258,15 +310,287 @@
       }[m]));
     }
 
+    function normalizeFormulaText(str) {
+      let s = String(str || '');
+      if (!s) return '';
+      // If it already contains LaTeX delimiters, leave delimiters intact
+      const hasLatex = /\$\$[\s\S]+?\$\$|\$[^$]+\$|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]/.test(s);
+      if (hasLatex) return s;
+
+      // Convert common stale ASCII chemistry/physics formula patterns into KaTeX LaTeX
+      const hasAsciiMath = /(Delta\s+[A-Za-z_]+|E_cell|E\^[_0°o]?\s*cell|t_1\/2|\[R\]_0|\[A\]_0|Lambda_m|kappa|k_b|k_f|R\s*T\s*\/\s*nF|log\s*\(|ln\s*\()/i.test(s);
+      if (!hasAsciiMath) return s;
+
+      s = s
+        .replace(/Delta\s*T_b/g, '$\\Delta T_b$')
+        .replace(/Delta\s*T_f/g, '$\\Delta T_f$')
+        .replace(/Delta\s*H/g, '$\\Delta H$')
+        .replace(/Delta\s*G/g, '$\\Delta G$')
+        .replace(/Delta\s*U/g, '$\\Delta U$')
+        .replace(/Delta\s*S/g, '$\\Delta S$')
+        .replace(/Lambda_m/g, '$\\Lambda_m$')
+        .replace(/E\^_cell|E\^0_cell|E°_cell/g, '$E^\\circ_{\\text{cell}}$')
+        .replace(/E_cell/g, '$E_{\\text{cell}}$')
+        .replace(/t_1\/2/g, '$t_{1/2}$')
+        .replace(/\[R\]_0\s*\/\s*\[R\]/g, '$\\frac{[R]_0}{[R]}$')
+        .replace(/\[A\]_0\s*\/\s*\[A\]/g, '$\\frac{[A]_0}{[A]}$')
+        .replace(/\[R\]_0/g, '$[R]_0$')
+        .replace(/\[A\]_0/g, '$[A]_0$')
+        .replace(/\bOmega\b/g, '$\\Omega$');
+
+      return s;
+    }
+
     function renderMath(el) {
       if (window.renderMathInElement && el) {
-        renderMathInElement(el, {
-          delimiters: [
-            { left: '$$', right: '$$', display: true },
-            { left: '$', right: '$', display: false }
-          ]
-        });
+        try {
+          renderMathInElement(el, {
+            delimiters: [
+              { left: '$$', right: '$$', display: true },
+              { left: '\\[', right: '\\]', display: true },
+              { left: '$', right: '$', display: false },
+              { left: '\\(', right: '\\)', display: false }
+            ],
+            throwOnError: false,
+            ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code']
+          });
+        } catch (err) {
+          console.warn('KaTeX render warning:', err);
+        }
       }
+    }
+
+    // --- Official Syllabus Helpers & Built-in CBSE Class 12 Chemistry Units 1-10 ---
+    const NCERT_CLASS12_CHEMISTRY_UNITS = [
+      {
+        unit_order: 1,
+        unit_label: 'Unit 1',
+        title: 'Solutions',
+        aliases: ['solution', 'solutions'],
+        keywords: ['raoult', 'henry', 'colligative', 'osmotic', 'molarity', 'molality', 'azeotrope', 'van \'t hoff', 'vant hoff', 'freezing point', 'boiling point', 'vapour pressure', 'vapor pressure', 'isotonic', 'ideal solution']
+      },
+      {
+        unit_order: 2,
+        unit_label: 'Unit 2',
+        title: 'Electrochemistry',
+        aliases: ['electrochemistry'],
+        keywords: ['nernst', 'faraday', 'kohlrausch', 'conductivity', 'molar conductivity', 'galvanic', 'daniell', 'fuel cell', 'corrosion', 'lead storage', 'e°', 'emf', 'electrode potential', 'electrolysis', 'resistance', 'ohm', 'cell constant', 'lambda']
+      },
+      {
+        unit_order: 3,
+        unit_label: 'Unit 3',
+        title: 'Chemical Kinetics',
+        aliases: ['chemical kinetics', 'kinetics'],
+        keywords: ['rate constant', 'first order', 'zero order', 'half-life', 'half life', 'arrhenius', 'activation energy', 'molecularity', 'order of reaction', 'pseudo first', 'collision theory', 'rate law', 'rate of reaction']
+      },
+      {
+        unit_order: 4,
+        unit_label: 'Unit 4',
+        title: 'The d- and f-Block Elements',
+        aliases: ['d and f block elements', 'd- and f-block elements', 'd and f-block elements', 'd and f - block elements', 'the d- and f-block elements', 'd & f block', 'transition elements', 'lanthanoids', 'actinoids'],
+        keywords: ['lanthanoid', 'actinoid', 'kmno4', 'k2cr2o7', 'dichromate', 'permanganate', 'transition metal', 'transition element', 'interstitial', 'paramagnetic', 'spin only', 'magnetic moment', 'colored ion', 'coloured ion', 'oxidation state', 'misch metal', 'contraction']
+      },
+      {
+        unit_order: 5,
+        unit_label: 'Unit 5',
+        title: 'Coordination Compounds',
+        aliases: ['coordination compounds', 'coordination compound', 'coordination chemistry'],
+        keywords: ['ligand', 'chelate', 'werner', 'iupac name', 'crystal field', 'cft', 'vbt', 'spectrochemical', 'isomerism', 'linkage isomer', 'coordination number', 'ambidentate', 'homoleptic', 'heteroleptic', 't2g', 'eg', 'd2sp3', 'sp3d2', 'metal carbonyl']
+      },
+      {
+        unit_order: 6,
+        unit_label: 'Unit 6',
+        title: 'Haloalkanes and Haloarenes',
+        aliases: ['haloalkanes and haloarenes', 'alkyl halides', 'aryl halides'],
+        keywords: ['sn1', 'sn2', 'wurtz', 'fittig', 'finkelstein', 'swarts', 'sandmeyer', 'racemic', 'enantiomer', 'optical', 'chirality', 'grignard', 'chloroform', 'ddt', 'freon', 'chlorobenzene', 'nucleophilic substitution', 'beta-elimination', 'saytzeff', 'zaitsev']
+      },
+      {
+        unit_order: 7,
+        unit_label: 'Unit 7',
+        title: 'Alcohols, Phenols and Ethers',
+        aliases: ['alcohols, phenols and ethers', 'alcohols phenols and ethers', 'alcohols and phenols'],
+        keywords: ['reimer-tiemann', 'kolbe', 'williamson', 'lucas test', 'phenol', 'anisole', 'ethanol', 'methanol', 'dehydration', 'esterification', 'hydroboration', 'picric acid', 'salicylic acid', 'ether', 'cleavage of ether', 'hi reaction']
+      },
+      {
+        unit_order: 8,
+        unit_label: 'Unit 8',
+        title: 'Aldehydes, Ketones and Carboxylic Acids',
+        aliases: ['aldehydes, ketones and carboxylic acids', 'aldehydes ketones and carboxylic acids', 'carbonyl compounds'],
+        keywords: ['aldol', 'cannizzaro', 'tollens', 'fehling', 'iodoform', 'clemmensen', 'wolff-kishner', 'rosenmund', 'stephen', 'etard', 'hvz', 'hell-volhard-zelinsky', 'gatterman-koch', 'ketone', 'aldehyde', 'carboxylic acid', 'benzaldehyde', 'benzoic acid', 'acetophenone', 'semicarbazone', 'oxime', 'schiff base']
+      },
+      {
+        unit_order: 9,
+        unit_label: 'Unit 9',
+        title: 'Amines',
+        aliases: ['amines', 'organic compounds containing nitrogen'],
+        keywords: ['gabriel', 'phthalimide', 'hoffmann bromamide', 'carbylamine', 'hinsberg', 'diazonium', 'aniline', 'coupling reaction', 'basicity of amine', 'pka', 'pkb', 'primary amine', 'secondary amine', 'tertiary amine', 'isocyanide', 'sandmeyer']
+      },
+      {
+        unit_order: 10,
+        unit_label: 'Unit 10',
+        title: 'Biomolecules',
+        aliases: ['biomolecules', 'biomolecule'],
+        keywords: ['glucose', 'fructose', 'sucrose', 'maltose', 'lactose', 'starch', 'cellulose', 'glycosidic', 'peptide', 'zwitterion', 'denaturation', 'fibrous protein', 'globular protein', 'vitamin', 'dna', 'rna', 'nucleotide', 'nucleoside', 'anomer', 'mutarotation', 'essential amino acid', 'enzyme', 'polysaccharide']
+      }
+    ];
+
+    function normalizeChapterToken(str) {
+      return String(str || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim();
+    }
+
+    function isSectionPlaceholder(chapterName) {
+      const s = String(chapterName || '').trim();
+      if (!s) return true;
+      return /^(?:section|part|sec)\s*[-:]?\s*[a-f0-9]+$/i.test(s) ||
+        /^general$/i.test(s) ||
+        /^unknown$/i.test(s) ||
+        /^misc(?:ellaneous)?$/i.test(s) ||
+        /^organic reactions$/i.test(s);
+    }
+
+    function getDefaultSyllabusForSubject(subject) {
+      const s = String(subject || '').toLowerCase();
+      if (s.includes('chem')) {
+        return NCERT_CLASS12_CHEMISTRY_UNITS;
+      }
+      return [];
+    }
+
+    async function fetchOrLoadSyllabus(board, classLevel, subject) {
+      const fallback = getDefaultSyllabusForSubject(subject);
+      try {
+        const res = await fetch(API_ENDPOINT, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'syllabus',
+            board: board || 'CBSE',
+            class_level: classLevel || 'Class 12',
+            subject: subject || 'Chemistry'
+          })
+        });
+        const data = await res.json();
+        if (res.ok && Array.isArray(data.chapters) && data.chapters.length > 0) {
+          return {
+            chapters: data.chapters,
+            source: data.cached ? 'Supabase Cached Syllabus' : 'AI Official Syllabus (Cached)'
+          };
+        }
+      } catch (err) {
+        console.warn('Syllabus fetch fallback:', err.message);
+      }
+      return {
+        chapters: fallback,
+        source: fallback.length ? 'NCERT Class 12 Official Units' : 'Detected Chapters'
+      };
+    }
+
+    function matchQuestionToChapter(q, syllabusChapters) {
+      const rawCh = String(q.chapter || '').trim();
+      const normCh = normalizeChapterToken(rawCh);
+
+      // 1. Direct normalized title / alias match when raw chapter isn't a Section A-E placeholder
+      if (!isSectionPlaceholder(rawCh) && syllabusChapters.length) {
+        for (const ch of syllabusChapters) {
+          const candidates = [ch.title, ...(ch.aliases || [])].map(normalizeChapterToken);
+          if (candidates.some((c) => c && (normCh === c || normCh.includes(c) || c.includes(normCh)))) {
+            return ch.title;
+          }
+        }
+      }
+
+      // 2. Keyword match on question text (recovers Section A-E legacy rows accurately!)
+      if (syllabusChapters.length) {
+        const qText = `${q.topic || ''} ${q.text || ''}`.toLowerCase();
+        let bestTitle = null;
+        let bestScore = 0;
+        for (const ch of syllabusChapters) {
+          let score = 0;
+          for (const kw of (ch.keywords || [])) {
+            const k = String(kw || '').toLowerCase();
+            if (k && qText.includes(k)) score += k.includes(' ') ? 2 : 1;
+          }
+          if (score > bestScore) {
+            bestScore = score;
+            bestTitle = ch.title;
+          }
+        }
+        if (bestTitle && bestScore >= 1) {
+          return bestTitle;
+        }
+      }
+
+      // 3. If no official syllabus was available, keep clean non-section chapter names
+      if (!syllabusChapters.length && !isSectionPlaceholder(rawCh)) {
+        return rawCh;
+      }
+
+      return 'Unclassified';
+    }
+
+    function classifyQuestionsIntoChapters(allQuestions, clusters, syllabusChapters) {
+      const buckets = new Map();
+      const unclassified = [];
+
+      syllabusChapters.forEach((ch) => {
+        buckets.set(ch.title, {
+          unit_order: Number(ch.unit_order) || 999,
+          unit_label: ch.unit_label || `Unit ${ch.unit_order || ''}`,
+          title: ch.title,
+          questions: [],
+          clusters: [],
+          totalMarks: 0,
+          markCounts: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 }
+        });
+      });
+
+      (allQuestions || []).forEach((q, idx) => {
+        const matchedTitle = matchQuestionToChapter(q, syllabusChapters);
+        if (matchedTitle === 'Unclassified') {
+          unclassified.push({ ...q, _origIndex: idx });
+          return;
+        }
+        if (!buckets.has(matchedTitle)) {
+          buckets.set(matchedTitle, {
+            unit_order: buckets.size + 1,
+            unit_label: `Unit ${buckets.size + 1}`,
+            title: matchedTitle,
+            questions: [],
+            clusters: [],
+            totalMarks: 0,
+            markCounts: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 }
+          });
+        }
+        const b = buckets.get(matchedTitle);
+        b.questions.push({ ...q, _origIndex: idx });
+        const m = Number(q.marks) || 0;
+        b.totalMarks += m;
+        const mr = Math.round(m);
+        if (mr >= 1 && mr <= 5) b.markCounts[mr]++;
+      });
+
+      (clusters || []).forEach((c) => {
+        const matchedTitle = matchQuestionToChapter(
+          { chapter: c.chapter, topic: c.topic, text: c.representative_question },
+          syllabusChapters
+        );
+        if (matchedTitle !== 'Unclassified' && buckets.has(matchedTitle)) {
+          buckets.get(matchedTitle).clusters.push(c);
+        }
+      });
+
+      const chaptersOrdered = Array.from(buckets.values()).sort((a, b) => a.unit_order - b.unit_order);
+      return { chaptersOrdered, unclassified };
+    }
+
+    function computePapersSignature(meta, docs) {
+      if (Array.isArray(docs) && docs.length) {
+        return docs.map((d) => String(d.sha256 || '').slice(0, 8)).sort().join('_').slice(0, 80);
+      }
+      return `${normalizeChapterToken(meta?.subject || 'sub')}_${meta?.total_questions || 0}`;
     }
 
     // --- Cloud Saved Papers ---
@@ -302,6 +626,154 @@
     }
 
     refreshCloudBtn.addEventListener('click', loadCloudPapers);
+
+    // --- Tier 1 Self-Healing Paper Lookup (Catalog -> Web Search -> Fetch PDF -> Manual Fallback) ---
+    let pendingCatalogTarget = null;
+    const lookupPaperBtn = document.getElementById('lookupPaperBtn');
+    const lookupResultBox = document.getElementById('lookupResultBox');
+
+    function showLookupCard(html, tone = 'slate') {
+      const borderMap = {
+        emerald: 'border-emerald-500/40 bg-emerald-950/25',
+        amber: 'border-amber-500/40 bg-amber-950/25',
+        rose: 'border-rose-500/40 bg-rose-950/25',
+        slate: 'border-slate-800 bg-slate-950'
+      };
+      lookupResultBox.className = `rounded-xl border ${borderMap[tone] || borderMap.slate} p-3.5 text-xs text-slate-200 space-y-2`;
+      lookupResultBox.innerHTML = html;
+      lookupResultBox.classList.remove('hidden');
+    }
+
+    async function loadVerifiedPdfUrlIntoVault(signedUrl, fileName) {
+      const resp = await fetch(signedUrl);
+      if (!resp.ok) throw new Error(`Download failed (${resp.status})`);
+      const blob = await resp.blob();
+      const file = new File([blob], fileName, { type: 'application/pdf' });
+      await UniversalVault.ingestFile(file, 'PYQ');
+      await renderVault();
+    }
+
+    lookupPaperBtn.addEventListener('click', async () => {
+      const exam = document.getElementById('lookupExam').value;
+      const subject = document.getElementById('lookupSubject').value.trim();
+      const year = parseInt(document.getElementById('lookupYear').value, 10) || 0;
+      const shiftOrSet = document.getElementById('lookupShift').value.trim();
+
+      if (!subject || !year) {
+        showLookupCard('Please enter both Subject and Year.', 'amber');
+        return;
+      }
+
+      pendingCatalogTarget = { exam, subject, year, shift_or_set: shiftOrSet };
+      lookupPaperBtn.disabled = true;
+      lookupPaperBtn.textContent = 'Searching...';
+      showLookupCard('Step A: Checking verified Tier 1 catalog (<code>pyq_catalog</code>)...');
+
+      try {
+        // Step A: Tier 1 catalog lookup
+        const catRes = await fetch('/api/catalog', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'lookup', exam, subject, year, shift_or_set: shiftOrSet })
+        });
+        const catData = await catRes.json();
+
+        if (catRes.ok && catData.verified && catData.signed_url) {
+          const fname = `${exam}_${subject.replace(/\s+/g, '_')}_${year}${shiftOrSet ? `_${shiftOrSet}` : ''}.pdf`;
+          showLookupCard(`
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <p class="font-semibold text-emerald-300">✓ Verified PDF found instantly in Supabase Storage!</p>
+              <div class="flex gap-2">
+                <a href="${escapeHtml(catData.signed_url)}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium">Open PDF</a>
+                <button id="loadCatalogPdfBtn" type="button" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Load into Vault</button>
+              </div>
+            </div>
+          `, 'emerald');
+          document.getElementById('loadCatalogPdfBtn').addEventListener('click', async () => {
+            try {
+              await loadVerifiedPdfUrlIntoVault(catData.signed_url, fname);
+              showLookupCard('<p class="text-emerald-300 font-semibold">✓ Loaded into Local Upload Queue. Click "Analyze All Papers with AI →".</p>', 'emerald');
+            } catch (e) {
+              showLookupCard(`Could not pull PDF into Vault: ${escapeHtml(e.message)}`, 'rose');
+            }
+          });
+          return;
+        }
+
+        // Step B: Catalog miss -> backend web search proxy
+        let candidatePdfUrl = catData?.record?.source_url && /\.(pdf|zip)(?:$|[?#])/i.test(catData.record.source_url)
+          ? catData.record.source_url
+          : null;
+        let landingUrl = null;
+
+        if (!candidatePdfUrl) {
+          showLookupCard('Step B: Not yet verified in storage — searching official sources...');
+          const query = `${exam === 'jee_main' ? 'JEE Main' : 'CBSE Class 12'} ${subject} ${year} ${shiftOrSet} question paper PDF`.trim();
+          const wsRes = await fetch('/api/web-search', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ query, mode: 'pdf', maxResults: 6 })
+          });
+          const wsData = await wsRes.json().catch(() => ({}));
+          if (wsRes.status === 503) {
+            showLookupCard(escapeHtml(wsData.notice || 'Search service temporarily unavailable. Please upload the PDF manually below.'), 'amber');
+            return;
+          }
+          const directPdfs = Array.isArray(wsData.direct_pdfs) ? wsData.direct_pdfs : [];
+          const landingPages = Array.isArray(wsData.landing_pages) ? wsData.landing_pages : [];
+          if (directPdfs.length > 0 && directPdfs[0].url) {
+            candidatePdfUrl = directPdfs[0].url;
+          } else if (landingPages.length > 0 && landingPages[0].url) {
+            landingUrl = landingPages[0].url;
+          }
+        }
+
+        if (candidatePdfUrl) {
+          showLookupCard(`Step B: Found candidate PDF. Verifying & downloading via central router...`);
+          const fetchRes = await fetch('/api/fetch-pdf', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              url: candidatePdfUrl,
+              exam,
+              subject,
+              year,
+              shift_or_set: shiftOrSet
+            })
+          });
+          const fetchData = await fetchRes.json().catch(() => ({ ok: false }));
+
+          if (fetchData.ok === true && fetchData.signed_url) {
+            const fname = `${exam}_${subject.replace(/\s+/g, '_')}_${year}${shiftOrSet ? `_${shiftOrSet}` : ''}.pdf`;
+            await loadVerifiedPdfUrlIntoVault(fetchData.signed_url, fname);
+            showLookupCard(`
+              <p class="font-semibold text-emerald-300">✓ Verified (${fetchData.pages || '?'} pages) &amp; saved to Supabase Storage + Vault!</p>
+              <a href="${escapeHtml(fetchData.signed_url)}" target="_blank" rel="noopener noreferrer" class="inline-block underline text-indigo-300">Open verified PDF</a>
+            `, 'emerald');
+            pendingCatalogTarget = null;
+            return;
+          }
+
+          landingUrl = landingUrl || candidatePdfUrl;
+        }
+
+        // Clean fallback card when auto-download is blocked or only landing pages are returned
+        const sourceLinkHtml = landingUrl
+          ? `<a href="${escapeHtml(landingUrl)}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold inline-block">Open Source Page</a>`
+          : `<span class="text-slate-400">No direct URL found</span>`;
+
+        showLookupCard(`
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <p class="text-amber-300 font-medium">Auto-download blocked by source → ${sourceLinkHtml} → Drag &amp; Drop PDF below (it will auto-verify &amp; cache for everyone).</p>
+          </div>
+        `, 'amber');
+      } catch (err) {
+        showLookupCard(`Lookup error: ${escapeHtml(err.message)}. You can still drag &amp; drop the PDF below.`, 'rose');
+      } finally {
+        lookupPaperBtn.disabled = false;
+        lookupPaperBtn.textContent = 'Find Paper';
+      }
+    });
 
     // --- Vault & Dropzone ---
     const dropZone = document.getElementById('dropZone');
@@ -367,7 +839,37 @@
         progressLabel.textContent = `Extracting (${i + 1}/${pdfs.length}): ${pdfs[i].name}`;
         progressPercent.textContent = `${pct}%`;
         progressBar.style.width = `${pct}%`;
-        await UniversalVault.ingestFile(pdfs[i], 'PYQ');
+        const { record } = await UniversalVault.ingestFile(pdfs[i], 'PYQ');
+        // Step C: If a single PDF was manually uploaded right after a lookup miss, validate & register in pyq_catalog
+        if (pendingCatalogTarget && pdfs.length === 1 && record && !record.isScanned && record.totalPages >= 2) {
+          try {
+            const arrBuf = await pdfs[i].arrayBuffer();
+            const bytes = new Uint8Array(arrBuf);
+            if (bytes.byteLength >= 50 * 1024 && bytes.byteLength <= 15 * 1024 * 1024) {
+              let binary = '';
+              for (let b = 0; b < bytes.byteLength; b++) binary += String.fromCharCode(bytes[b]);
+              const b64 = btoa(binary);
+              const regRes = await fetch('/api/catalog', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  action: 'register_manual',
+                  ...pendingCatalogTarget,
+                  filename: pdfs[i].name,
+                  pages: record.totalPages,
+                  pdf_base64: b64
+                })
+              });
+              const regData = await regRes.json().catch(() => ({}));
+              if (regRes.ok && regData.ok) {
+                showLookupCard(`<p class="text-emerald-300 font-semibold">✓ Manual PDF validated &amp; cached in <code>pyq_catalog</code> as <strong>verified</strong> for future instant lookups!</p>`, 'emerald');
+                pendingCatalogTarget = null;
+              }
+            }
+          } catch (regErr) {
+            console.warn('Manual catalog sync skipped:', regErr.message);
+          }
+        }
       }
       setTimeout(() => progressContainer.classList.add('hidden'), 500);
       fileInput.value = '';
@@ -602,12 +1104,13 @@
         const roiMap = {};
         let totalMarks = 0;
         for (const q of allQuestions) {
-          const ch = q.chapter || 'General';
+          const ch = isSectionPlaceholder(q.chapter) ? 'Unclassified' : String(q.chapter).trim();
           const m = Number(q.marks) || 0;
           roiMap[ch] = (roiMap[ch] || 0) + m;
           totalMarks += m;
         }
         const chapterRoi = Object.entries(roiMap)
+          .filter(([chapter]) => chapter !== 'Unclassified')
           .map(([chapter, marks]) => ({
             chapter,
             totalMarks: marks,
@@ -618,17 +1121,26 @@
         const sortedClusters = (clusterData.clusters || []).sort((a, b) => (b.frequency || 0) - (a.frequency || 0));
         const mockSets = build5MockPaperSets(allQuestions, sortedClusters, detectedSubject);
 
+        aiLoadingText.textContent = `Loading official syllabus order for ${detectedSubject}...`;
+        const syllabusRes = await fetchOrLoadSyllabus(detectedBoard, 'Class 12', detectedSubject);
+        const papersSignature = computePapersSignature({ subject: detectedSubject, total_questions: allQuestions.length }, docs);
+
         currentAnalysis = {
           batch_metadata: {
             board_or_university: detectedBoard,
+            class_level: 'Class 12',
             subject: detectedSubject,
             years_analyzed: Array.from(yearsSet).sort(),
             total_questions: allQuestions.length,
-            paper_count: docs.length
+            paper_count: docs.length,
+            papers_signature: papersSignature,
+            syllabus_source: syllabusRes.source
           },
           executive_summary: clusterData.executive_summary || '',
           key_formulas_or_concepts: clusterData.key_formulas_or_concepts || [],
           student_tips: clusterData.student_tips || [],
+          syllabus_chapters: syllabusRes.chapters || [],
+          chapter_analyses: {},
           chapter_roi: chapterRoi,
           all_questions: allQuestions,
           clusters: sortedClusters,
@@ -652,6 +1164,253 @@
       }
     });
 
+    // --- Tab 1 Deep Chapter-by-Chapter Rendering ---
+    function renderDeepChapterBody(bucket, deep) {
+      const hasDeep = deep && typeof deep === 'object' && Object.keys(deep).length > 0;
+      const markBreakdown = [1, 2, 3, 4, 5]
+        .filter((m) => (bucket.markCounts?.[m] || 0) > 0)
+        .map((m) => `<span class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[11px] text-slate-300 print-text-dark">${m}m: <strong>${bucket.markCounts[m]}</strong></span>`)
+        .join('');
+
+      if (!hasDeep) {
+        // Immediate rich fallback preview from extracted clusters + 1-2 representative questions
+        const topClusters = (bucket.clusters || []).slice(0, 6);
+        const exampleQs = [];
+        const seenQ = new Set();
+        for (const q of (bucket.questions || [])) {
+          const norm = String(q.text || '').trim().toLowerCase().slice(0, 70);
+          if (norm && !seenQ.has(norm)) {
+            seenQ.add(norm);
+            exampleQs.push(q);
+            if (exampleQs.length >= 2) break;
+          }
+        }
+        return `
+          <div class="space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-950/70 border border-slate-800 rounded-xl p-3">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="text-xs font-semibold text-slate-400 mr-1">Observed Marks Spread:</span>
+                ${markBreakdown || `<span class="text-xs text-slate-500">No marks tagged yet</span>`}
+              </div>
+              <button type="button" data-chapter-title="${escapeHtml(bucket.title)}" data-unit-order="${bucket.unit_order}" class="no-print gen-single-ch-btn px-3 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/35 border border-indigo-500/40 text-xs font-semibold text-indigo-300 transition">
+                ✨ Generate Deep 3–6 Page Analysis
+              </button>
+            </div>
+
+            ${topClusters.length ? `
+              <div class="space-y-2">
+                <h5 class="text-xs font-bold uppercase tracking-wider text-indigo-300 print-text-dark">1. High-Frequency Topics &amp; Weightage Patterns</h5>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  ${topClusters.map((c) => `
+                    <div class="print-card bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-1.5">
+                      <div class="flex items-start justify-between gap-2">
+                        <p class="text-xs font-bold text-white print-text-dark">${escapeHtml(c.topic)}</p>
+                        <span class="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-bold shrink-0">${c.frequency || 1}x</span>
+                      </div>
+                      ${(c.sub_topics && c.sub_topics.length) ? `
+                        <div class="flex flex-wrap gap-1">
+                          ${c.sub_topics.map((st) => `<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300">${escapeHtml(st)}</span>`).join('')}
+                        </div>
+                      ` : ''}
+                      ${c.examiner_trap ? `<p class="text-[11px] text-amber-300 print-muted">Trap: ${escapeHtml(c.examiner_trap)}</p>` : ''}
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            ` : `
+              <p class="text-xs text-slate-400">Click <strong>Generate Deep 3–6 Page Analysis</strong> above (or <strong>Generate Deep Analysis (All Units)</strong>) to populate detailed topics, question patterns, LaTeX formulas, and 1–2 representative exam questions for this unit.</p>
+            `}
+
+            ${exampleQs.length ? `
+              <div class="space-y-2">
+                <h5 class="text-xs font-bold uppercase tracking-wider text-indigo-300 print-text-dark">Representative Example Questions (${exampleQs.length} of ${bucket.questions.length} mapped)</h5>
+                <div class="space-y-2">
+                  ${exampleQs.map((eq, i) => `
+                    <div class="print-card bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-slate-200 print-text-dark space-y-1">
+                      <p><strong class="text-indigo-400">Example ${i + 1}${eq.marks ? ` [${eq.marks}m]` : ''}:</strong> ${escapeHtml(eq.text)}</p>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }
+
+      const hfTopics = deep.high_frequency_topics || [];
+      const patterns = deep.question_patterns || [];
+      const formulas = deep.formulas_and_laws || [];
+      const reactions = deep.named_reactions_or_principles || [];
+      const examples = (deep.example_questions || []).slice(0, 2);
+      const strategy = deep.study_strategy || [];
+      const pitfalls = deep.examiner_pitfalls || [];
+
+      return `
+        <div class="space-y-5">
+          <!-- Unit Overview & Marks Spread -->
+          <div class="bg-slate-950/75 border border-slate-800 rounded-xl p-4 space-y-2.5">
+            <h5 class="text-xs font-bold uppercase tracking-wider text-indigo-300 print-text-dark">Unit Overview &amp; Marks Distribution</h5>
+            <p class="text-xs sm:text-sm text-slate-200 print-text-dark leading-relaxed whitespace-pre-line">${escapeHtml(deep.overview || '')}</p>
+            ${deep.weightage_summary ? `<p class="text-xs text-emerald-300 print-text-dark pt-1 border-t border-slate-800"><strong>Weightage Trend:</strong> ${escapeHtml(deep.weightage_summary)}</p>` : ''}
+            ${markBreakdown ? `<div class="flex flex-wrap items-center gap-1.5 pt-1"><span class="text-[11px] text-slate-400 mr-1">Extracted Marks Mix:</span>${markBreakdown}</div>` : ''}
+          </div>
+
+          <!-- 1. High-Frequency Topics & Weightage Patterns -->
+          <div class="space-y-2.5">
+            <h5 class="text-xs sm:text-sm font-bold uppercase tracking-wider text-indigo-300 print-text-dark border-b border-slate-800 pb-1">1. High-Frequency Topics &amp; Weightage Patterns</h5>
+            <div class="space-y-3">
+              ${hfTopics.map((t, idx) => `
+                <div class="print-card bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-2">
+                  <div class="flex flex-wrap items-start justify-between gap-2">
+                    <h6 class="text-xs sm:text-sm font-bold text-white print-text-dark">${idx + 1}. ${escapeHtml(t.topic)}</h6>
+                    <div class="flex flex-wrap gap-1.5">
+                      ${t.frequency_label ? `<span class="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-semibold">${escapeHtml(t.frequency_label)}</span>` : ''}
+                      ${t.typical_marks ? `<span class="text-[10px] px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 font-semibold">${escapeHtml(t.typical_marks)}</span>` : ''}
+                    </div>
+                  </div>
+                  ${t.weightage_note ? `<p class="text-[11px] text-slate-400 print-muted">${escapeHtml(t.weightage_note)}</p>` : ''}
+                  ${(t.sub_topics && t.sub_topics.length) ? `
+                    <div class="flex flex-wrap gap-1.5">
+                      ${t.sub_topics.map((st) => `<span class="text-[10px] px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300 print-text-dark">${escapeHtml(st)}</span>`).join('')}
+                    </div>
+                  ` : ''}
+                  <p class="text-xs text-slate-200 print-text-dark leading-relaxed">${escapeHtml(t.detailed_analysis || '')}</p>
+                  ${t.common_traps ? `<p class="text-[11px] text-amber-300 print-muted pt-1"><strong>Common Trap:</strong> ${escapeHtml(t.common_traps)}</p>` : ''}
+                </div>
+              `).join('')}
+            </div>
+          </div>
+
+          <!-- 2. Question Patterns & Types -->
+          <div class="space-y-2.5">
+            <h5 class="text-xs sm:text-sm font-bold uppercase tracking-wider text-indigo-300 print-text-dark border-b border-slate-800 pb-1">2. Question Patterns &amp; Types</h5>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+              ${patterns.map((p) => `
+                <div class="print-card bg-slate-950 border border-slate-800 rounded-xl p-3.5 space-y-1.5">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-xs font-bold text-white print-text-dark">${escapeHtml(p.pattern_type)}</span>
+                    ${p.frequency_share ? `<span class="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-indigo-300">${escapeHtml(p.frequency_share)}</span>` : ''}
+                  </div>
+                  <p class="text-xs text-slate-300 print-text-dark leading-relaxed">${escapeHtml(p.how_examiner_frames_it || '')}</p>
+                  ${p.scoring_tip ? `<p class="text-[11px] text-emerald-300 print-muted"><strong>Scoring Tip:</strong> ${escapeHtml(p.scoring_tip)}</p>` : ''}
+                </div>
+              `).join('')}
+            </div>
+          </div>
+
+          <!-- 3. Important Formulas & Laws (LaTeX) -->
+          <div class="space-y-2.5">
+            <h5 class="text-xs sm:text-sm font-bold uppercase tracking-wider text-indigo-300 print-text-dark border-b border-slate-800 pb-1">3. Important Formulas &amp; Laws</h5>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+              ${formulas.map((f) => `
+                <div class="print-card bg-slate-950 border border-slate-800 rounded-xl p-3.5 space-y-1.5">
+                  <p class="text-xs font-bold text-indigo-300 print-text-dark">${escapeHtml(f.name)}</p>
+                  <div class="bg-slate-900/90 border border-slate-800 rounded-lg px-3 py-2 text-xs sm:text-sm text-white print-text-dark overflow-x-auto">
+                    ${escapeHtml(normalizeFormulaText(f.latex_expression || ''))}
+                  </div>
+                  ${f.variables_and_units ? `<p class="text-[11px] text-slate-300 print-muted"><strong>Variables &amp; Units:</strong> ${escapeHtml(f.variables_and_units)}</p>` : ''}
+                  ${f.conditions_or_exceptions ? `<p class="text-[11px] text-amber-300 print-muted"><strong>Conditions / Exceptions:</strong> ${escapeHtml(f.conditions_or_exceptions)}</p>` : ''}
+                  ${f.exam_application ? `<p class="text-[11px] text-slate-400 print-muted"><strong>Exam Usage:</strong> ${escapeHtml(f.exam_application)}</p>` : ''}
+                </div>
+              `).join('')}
+            </div>
+          </div>
+
+          ${reactions.length ? `
+            <div class="space-y-2.5">
+              <h5 class="text-xs sm:text-sm font-bold uppercase tracking-wider text-indigo-300 print-text-dark border-b border-slate-800 pb-1">Named Reactions / Core Principles</h5>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                ${reactions.map((r) => `
+                  <div class="print-card bg-slate-950 border border-slate-800 rounded-xl p-3.5 space-y-1.5">
+                    <p class="text-xs font-bold text-emerald-300 print-text-dark">${escapeHtml(r.name)}</p>
+                    <p class="text-xs text-slate-100 print-text-dark">${escapeHtml(normalizeFormulaText(r.latex_equation_or_statement || ''))}</p>
+                    ${r.reagents_or_conditions ? `<p class="text-[11px] text-slate-300 print-muted"><strong>Reagents / Conditions:</strong> ${escapeHtml(r.reagents_or_conditions)}</p>` : ''}
+                    ${r.exam_note ? `<p class="text-[11px] text-slate-400 print-muted">${escapeHtml(r.exam_note)}</p>` : ''}
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          ` : ''}
+
+          <!-- 4. Representative / Familiar Example Questions (strictly 1-2) -->
+          <div class="space-y-2.5">
+            <h5 class="text-xs sm:text-sm font-bold uppercase tracking-wider text-indigo-300 print-text-dark border-b border-slate-800 pb-1">4. Representative / Familiar Example Questions (${examples.length})</h5>
+            <div class="space-y-3">
+              ${examples.map((ex, i) => `
+                <div class="print-card bg-slate-950 border border-indigo-500/30 rounded-xl p-4 space-y-2">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="text-xs font-bold text-indigo-300 print-text-dark">${escapeHtml(ex.label || `Representative Example ${i + 1}`)}</span>
+                    ${ex.marks ? `<span class="text-[10px] px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 font-semibold">[${escapeHtml(ex.marks)}]</span>` : ''}
+                  </div>
+                  <p class="text-xs sm:text-sm text-white print-text-dark leading-relaxed">${escapeHtml(normalizeFormulaText(ex.question_latex || ''))}</p>
+                  <div class="pt-2 border-t border-slate-800 text-xs text-slate-300 print-text-dark whitespace-pre-line leading-relaxed">
+                    <strong class="text-emerald-300 print-text-dark">Approach Outline:</strong> ${escapeHtml(ex.approach_outline || '')}
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+
+          ${(strategy.length || pitfalls.length) ? `
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+              ${strategy.length ? `
+                <div class="print-card bg-emerald-950/20 border border-emerald-500/30 rounded-xl p-3.5 space-y-1.5">
+                  <p class="text-xs font-bold text-emerald-300 print-text-dark">Study Strategy Checklist</p>
+                  <ul class="list-disc list-inside text-xs text-slate-200 print-text-dark space-y-1">
+                    ${strategy.map((s) => `<li>${escapeHtml(s)}</li>`).join('')}
+                  </ul>
+                </div>
+              ` : ''}
+              ${pitfalls.length ? `
+                <div class="print-card bg-amber-950/20 border border-amber-500/30 rounded-xl p-3.5 space-y-1.5">
+                  <p class="text-xs font-bold text-amber-300 print-text-dark">Examiner Pitfalls to Avoid</p>
+                  <ul class="list-disc list-inside text-xs text-slate-200 print-text-dark space-y-1">
+                    ${pitfalls.map((pf) => `<li>${escapeHtml(pf)}</li>`).join('')}
+                  </ul>
+                </div>
+              ` : ''}
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    async function generateDeepChapterAnalysis(bucket) {
+      if (!currentAnalysis) return null;
+      const meta = currentAnalysis.batch_metadata || {};
+      const res = await fetch(API_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'chapter_analysis',
+          board: meta.board_or_university || 'CBSE',
+          class_level: meta.class_level || 'Class 12',
+          subject: meta.subject || 'Chemistry',
+          chapter_title: bucket.title,
+          unit_order: bucket.unit_order,
+          papers_signature: meta.papers_signature || computePapersSignature(meta),
+          questions: (bucket.questions || []).map((q) => ({
+            marks: q.marks || 0,
+            year: q.year || '',
+            text: q.text || ''
+          }))
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `Failed to analyze ${bucket.title}`);
+      if (!currentAnalysis.chapter_analyses) currentAnalysis.chapter_analyses = {};
+      currentAnalysis.chapter_analyses[bucket.title] = {
+        cached: Boolean(data.cached),
+        data: data.analysis || {}
+      };
+      try {
+        localStorage.setItem(REPORT_STORAGE_KEY, JSON.stringify(currentAnalysis));
+      } catch {
+        // Ignore quota errors
+      }
+      return currentAnalysis.chapter_analyses[bucket.title];
+    }
+
     // --- Dashboard Rendering ---
     function renderDashboard(data) {
       resultsSection.classList.remove('hidden');
@@ -660,42 +1419,64 @@
       document.getElementById('batchBoardBadge').textContent = `${meta.board_or_university || 'CBSE'} • ${meta.paper_count || ''} Papers`;
       document.getElementById('batchTitle').textContent = `${meta.subject || 'Subject'} — Complete PYQ Report`;
       document.getElementById('batchYearsText').textContent =
-        `Years: ${(meta.years_analyzed || []).join(', ') || 'Multiple'} • ${meta.total_questions} Real Extracted Questions • ${data.clusters.length} High-Yield Clusters`;
+        `Years: ${(meta.years_analyzed || []).join(', ') || 'Multiple'} • ${meta.total_questions || (data.all_questions || []).length} Real Extracted Questions • ${(data.clusters || []).length} High-Yield Clusters`;
 
-      // Tab 1: Executive Summary
+      // Ensure syllabus chapters exist even for previously saved localStorage reports
+      if (!Array.isArray(data.syllabus_chapters) || data.syllabus_chapters.length === 0) {
+        data.syllabus_chapters = getDefaultSyllabusForSubject(meta.subject);
+      }
+      if (!data.chapter_analyses) {
+        data.chapter_analyses = {};
+      }
+
+      const { chaptersOrdered, unclassified } = classifyQuestionsIntoChapters(
+        data.all_questions || [],
+        data.clusters || [],
+        data.syllabus_chapters || []
+      );
+      window._currentChapterBuckets = chaptersOrdered;
+
+      const totalMappedQuestions = chaptersOrdered.reduce((acc, c) => acc + c.questions.length, 0);
+      const totalMappedMarks = chaptersOrdered.reduce((acc, c) => acc + c.totalMarks, 0);
+
+      // Tab 1: Executive Overview
+      document.getElementById('syllabusSourceBadge').textContent =
+        meta.syllabus_source || (data.syllabus_chapters.length ? 'Official Syllabus Order' : 'Detected Chapters');
       document.getElementById('execSummaryText').textContent =
-        data.executive_summary || `Analysis completed across ${meta.total_questions} questions from ${(meta.years_analyzed || []).length || 'multiple'} exam years.`;
+        data.executive_summary || `Analysis completed across ${meta.total_questions || (data.all_questions || []).length} questions from ${(meta.years_analyzed || []).length || 'multiple'} exam years.`;
+      renderMath(document.getElementById('execSummaryCard'));
 
-      // Tab 1: Chapter ROI
-      const roiList = data.chapter_roi || [];
-      const top3Pct = roiList.slice(0, 3).reduce((acc, c) => acc + c.weightagePercent, 0);
-      document.getElementById('top3RoiSummary').textContent =
-        roiList.length ? `Top ${Math.min(3, roiList.length)} Chapters = ${top3Pct}% of Total Marks` : '';
-
-      document.getElementById('chapterRoiBars').innerHTML = roiList.map((c) => `
+      document.getElementById('overviewStatsGrid').innerHTML = `
         <div class="bg-slate-950 border border-slate-800 rounded-xl p-3">
-          <div class="flex justify-between text-xs mb-1.5">
-            <span class="font-medium text-slate-200 truncate pr-2">${escapeHtml(c.chapter)}</span>
-            <span class="font-bold text-indigo-400">${c.weightagePercent}% (${c.totalMarks}m)</span>
-          </div>
-          <div class="w-full bg-slate-800 rounded-full h-1.5">
-            <div class="bg-indigo-500 h-1.5 rounded-full" style="width: ${Math.min(100, c.weightagePercent)}%"></div>
-          </div>
+          <p class="text-[10px] uppercase tracking-wider text-slate-400">Official Units</p>
+          <p class="text-base sm:text-lg font-bold text-white print-text-dark mt-0.5">${chaptersOrdered.length}</p>
         </div>
-      `).join('');
+        <div class="bg-slate-950 border border-slate-800 rounded-xl p-3">
+          <p class="text-[10px] uppercase tracking-wider text-slate-400">Mapped Questions</p>
+          <p class="text-base sm:text-lg font-bold text-emerald-400 print-text-dark mt-0.5">${totalMappedQuestions}</p>
+        </div>
+        <div class="bg-slate-950 border border-slate-800 rounded-xl p-3">
+          <p class="text-[10px] uppercase tracking-wider text-slate-400">Unclassified Bucket</p>
+          <p class="text-base sm:text-lg font-bold ${unclassified.length ? 'text-amber-400' : 'text-slate-300'} print-text-dark mt-0.5">${unclassified.length}</p>
+        </div>
+        <div class="bg-slate-950 border border-slate-800 rounded-xl p-3">
+          <p class="text-[10px] uppercase tracking-wider text-slate-400">Deep Units Cached</p>
+          <p class="text-base sm:text-lg font-bold text-indigo-400 print-text-dark mt-0.5">${Object.keys(data.chapter_analyses || {}).length} / ${chaptersOrdered.length}</p>
+        </div>
+      `;
 
-      // Tab 1: Formulas / Named Reactions / Core Concepts
+      // Tab 1: Cross-Chapter Formulas / Named Reactions / Core Concepts
       const formulas = data.key_formulas_or_concepts || [];
       const formulasGrid = document.getElementById('formulasGrid');
       if (formulas.length) {
         formulasGrid.innerHTML = formulas.map((f) => `
           <div class="print-card bg-slate-950 border border-slate-800 rounded-xl p-3.5 space-y-1">
             <div class="flex items-center justify-between gap-2">
-              <span class="text-xs font-bold text-indigo-300">${escapeHtml(f.name)}</span>
+              <span class="text-xs font-bold text-indigo-300 print-text-dark">${escapeHtml(f.name)}</span>
               ${f.frequency ? `<span class="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300">~${f.frequency}x</span>` : ''}
             </div>
-            ${f.chapter ? `<p class="text-[10px] text-slate-400">${escapeHtml(f.chapter)}</p>` : ''}
-            <p class="text-xs text-slate-200 pt-1">${escapeHtml(f.expression_or_rule)}</p>
+            ${f.chapter && !isSectionPlaceholder(f.chapter) ? `<p class="text-[10px] text-slate-400 print-muted">${escapeHtml(f.chapter)}</p>` : ''}
+            <p class="text-xs text-slate-200 print-text-dark pt-1 overflow-x-auto">${escapeHtml(normalizeFormulaText(f.expression_or_rule))}</p>
           </div>
         `).join('');
         renderMath(formulasGrid);
@@ -703,36 +1484,115 @@
         formulasGrid.innerHTML = `<div class="col-span-full text-xs text-slate-500">Re-run analysis to populate recurring formulas / named reactions.</div>`;
       }
 
-      // Tab 1: Topics & Sub-Topics Tree
-      const subtopicsTree = document.getElementById('subtopicsTree');
-      subtopicsTree.innerHTML = (data.clusters || []).slice(0, 16).map((c) => `
-        <div class="print-card bg-slate-950 border border-slate-800 rounded-xl p-3.5 space-y-2">
-          <div class="flex items-start justify-between gap-2">
+      // Tab 1: Chapter-by-Chapter Analysis (Official Unit Order)
+      const chContainer = document.getElementById('chapterAnalysisContainer');
+      chContainer.innerHTML = chaptersOrdered.map((bucket, idx) => {
+        const entry = data.chapter_analyses?.[bucket.title];
+        const deep = entry?.data || null;
+        const sharePct = totalMappedMarks > 0 ? Math.round((bucket.totalMarks / totalMappedMarks) * 100) : 0;
+        const statusBadge = deep
+          ? `<span class="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">${entry.cached ? 'Cached Deep Guide' : 'Deep Guide Ready'}</span>`
+          : `<span class="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">Preview</span>`;
+
+        return `
+          <details class="chapter-card bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden" ${idx === 0 ? 'open' : ''}>
+            <summary class="cursor-pointer p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 hover:bg-slate-800/40 transition">
+              <div class="min-w-0 space-y-0.5">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">${escapeHtml(bucket.unit_label)}</span>
+                  ${statusBadge}
+                </div>
+                <h4 class="text-sm sm:text-base font-bold text-white print-text-dark">${escapeHtml(bucket.title)}</h4>
+              </div>
+              <div class="flex items-center gap-3 shrink-0">
+                <div class="text-right">
+                  <p class="text-xs font-bold text-indigo-400 print-text-dark">${bucket.questions.length} Qs • ${sharePct}% weight</p>
+                  <p class="text-[11px] text-slate-400 print-muted">${bucket.totalMarks} total marks</p>
+                </div>
+                <span class="no-print chapter-chevron text-slate-400 transition-transform">▾</span>
+              </div>
+            </summary>
+            <div class="chapter-body p-4 sm:p-5 pt-0 border-t border-slate-800/80">
+              ${renderDeepChapterBody(bucket, deep)}
+            </div>
+          </details>
+        `;
+      }).join('');
+
+      // Attach per-chapter deep generation handlers
+      chContainer.querySelectorAll('.gen-single-ch-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const title = btn.dataset.chapterTitle;
+          const bucket = chaptersOrdered.find((b) => b.title === title);
+          if (!bucket) return;
+          btn.disabled = true;
+          const oldText = btn.textContent;
+          btn.textContent = 'Generating deep guide...';
+          try {
+            await generateDeepChapterAnalysis(bucket);
+            renderDashboard(currentAnalysis);
+          } catch (err) {
+            alert(`Chapter Analysis Error (${title}): ${err.message}`);
+            btn.disabled = false;
+            btn.textContent = oldText;
+          }
+        });
+      });
+
+      // Re-run KaTeX on any newly expanded chapter card
+      chContainer.querySelectorAll('details.chapter-card').forEach((det) => {
+        det.addEventListener('toggle', () => {
+          if (det.open) renderMath(det);
+        });
+      });
+
+      renderMath(chContainer);
+
+      // Tab 1: Unclassified Bucket (never silently drop questions)
+      const unclassifiedEl = document.getElementById('unclassifiedBucket');
+      if (unclassified.length > 0) {
+        unclassifiedEl.classList.remove('hidden');
+        unclassifiedEl.innerHTML = `
+          <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <p class="text-[10px] font-semibold uppercase text-indigo-400">${escapeHtml(c.chapter || 'General')}</p>
-              <h4 class="text-xs sm:text-sm font-bold text-white">${escapeHtml(c.topic)}</h4>
+              <h4 class="text-sm font-bold text-amber-300 print-text-dark">📦 Unclassified Bucket (${unclassified.length} question${unclassified.length === 1 ? '' : 's'})</h4>
+              <p class="text-xs text-slate-400 print-muted mt-0.5">Questions whose extracted chapter tag was missing or marked only as a section header (e.g. Section A–E) and could not be matched confidently to an official unit. None are dropped.</p>
             </div>
-            <span class="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-bold shrink-0">${c.frequency || 1}x</span>
           </div>
-          ${(c.sub_topics && c.sub_topics.length) ? `
-            <div class="flex flex-wrap gap-1.5">
-              ${c.sub_topics.map((st) => `<span class="text-[10px] px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300">${escapeHtml(st)}</span>`).join('')}
+          <details class="pt-2 border-t border-amber-500/20">
+            <summary class="cursor-pointer text-xs font-semibold text-amber-300 hover:text-amber-200">
+              Show / hide ${unclassified.length} unclassified question${unclassified.length === 1 ? '' : 's'} ▾
+            </summary>
+            <div class="mt-3 space-y-2 max-h-96 overflow-y-auto pr-1">
+              ${unclassified.map((q, i) => `
+                <div class="bg-slate-950/90 border border-slate-800 rounded-xl p-3 text-xs text-slate-200 print-text-dark">
+                  <span class="font-bold text-amber-400">#${i + 1}${q.marks ? ` [${q.marks}m]` : ''}${q.year ? ` (${escapeHtml(q.year)})` : ''}:</span>
+                  ${escapeHtml(q.text)}
+                  ${q.chapter ? `<span class="block text-[10px] text-slate-500 mt-0.5">Original tag: ${escapeHtml(q.chapter)}</span>` : ''}
+                </div>
+              `).join('')}
             </div>
-          ` : ''}
-          ${c.examiner_trap ? `<p class="text-[11px] text-amber-300">⚠️ ${escapeHtml(c.examiner_trap)}</p>` : ''}
-        </div>
-      `).join('');
+          </details>
+        `;
+        renderMath(unclassifiedEl);
+      } else {
+        unclassifiedEl.classList.add('hidden');
+        unclassifiedEl.innerHTML = '';
+      }
 
       // Tab 1: Student Tips
       const tips = data.student_tips || [];
-      document.getElementById('studentTipsList').innerHTML = tips.length
+      const tipsEl = document.getElementById('studentTipsList');
+      tipsEl.innerHTML = tips.length
         ? tips.map((t) => `<li>${escapeHtml(t)}</li>`).join('')
-        : `<li>Focus first on the top 3 chapters in the ROI bar above—they carry the highest share of board marks.</li>`;
+        : `<li>Focus first on the highest-weightage official units above — master their recurring formulas and numerical/reasoning patterns before moving to lower-weightage units.</li>`;
+      renderMath(tipsEl);
 
-      // Tab 2: Mock Papers
+      // Tab 2: Mock Papers (UNTOUCHED)
       renderMockPaper(activeMockSet);
 
-      // Tab 3: Clusters & Filter Dropdown
+      // Tab 3: Clusters & Filter Dropdown (exclude Section A-E placeholders from chapter dropdown)
+      const roiList = (data.chapter_roi || []).filter((c) => !isSectionPlaceholder(c.chapter));
       const chapterFilter = document.getElementById('chapterFilter');
       chapterFilter.innerHTML = `<option value="ALL">All Chapters</option>` +
         roiList.map((c) => `<option value="${escapeHtml(c.chapter)}">${escapeHtml(c.chapter)} (${c.weightagePercent}%)</option>`).join('');
@@ -968,7 +1828,43 @@
     document.getElementById('chapterFilter').addEventListener('change', renderClusters);
     document.getElementById('freqFilter').addEventListener('change', renderClusters);
     document.getElementById('searchInput').addEventListener('input', renderClusters);
-    document.getElementById('exportStudyGuideBtn').addEventListener('click', () => window.print());
+    document.getElementById('exportStudyGuideBtn').addEventListener('click', () => {
+      document.querySelectorAll('#chapterAnalysisContainer details.chapter-card').forEach((d) => { d.open = true; });
+      renderMath(document.getElementById('tab-report'));
+      window.print();
+    });
+    document.getElementById('expandAllChaptersBtn').addEventListener('click', () => {
+      document.querySelectorAll('#chapterAnalysisContainer details.chapter-card').forEach((d) => { d.open = true; });
+      renderMath(document.getElementById('chapterAnalysisContainer'));
+    });
+    document.getElementById('collapseAllChaptersBtn').addEventListener('click', () => {
+      document.querySelectorAll('#chapterAnalysisContainer details.chapter-card').forEach((d) => { d.open = false; });
+    });
+    document.getElementById('generateAllChaptersBtn').addEventListener('click', async () => {
+      if (!currentAnalysis || !Array.isArray(window._currentChapterBuckets) || !window._currentChapterBuckets.length) return;
+      const btn = document.getElementById('generateAllChaptersBtn');
+      const statusEl = document.getElementById('chapterAnalysisStatus');
+      const buckets = window._currentChapterBuckets;
+      btn.disabled = true;
+      let done = 0;
+      let failed = 0;
+      for (let i = 0; i < buckets.length; i++) {
+        const b = buckets[i];
+        statusEl.textContent = `Generating deep analysis (${i + 1}/${buckets.length}): ${b.unit_label} — ${b.title}...`;
+        try {
+          await generateDeepChapterAnalysis(b);
+          done++;
+        } catch (err) {
+          console.error(`Failed chapter ${b.title}:`, err);
+          failed++;
+        }
+        renderDashboard(currentAnalysis);
+      }
+      statusEl.textContent = failed
+        ? `Done: ${done}/${buckets.length} units generated (${failed} failed — click individual buttons to retry).`
+        : `All ${done} official units generated and cached with LaTeX formulas & example questions.`;
+      btn.disabled = false;
+    });
     document.getElementById('clearSavedReportBtn').addEventListener('click', () => {
       localStorage.removeItem(REPORT_STORAGE_KEY);
       currentAnalysis = null;

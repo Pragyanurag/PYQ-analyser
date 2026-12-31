@@ -1,16 +1,14 @@
 // api/analyse-pyq.js — Vercel Serverless Function
 // Handles PYQ extraction, listing saved papers, detailed report + clustering,
-// on-demand answer generation + caching, and Gemini -> Groq failover.
+// on-demand answer generation + caching, official syllabus order, deep chapter analysis.
+// Routes ALL AI calls through the central router: ${ROUTER_URL}/api/chat.
 
 const crypto = require("crypto");
 
-const GEMINI_KEY = process.env.GEMINI_API_KEY;
+const ROUTER_URL = (process.env.ROUTER_URL || "https://universal-ai-search-router.vercel.app").replace(/\/+$/, "");
+const ROUTER_API_SECRET = process.env.ROUTER_API_SECRET || "";
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-const GROQ_KEY = process.env.GROQ_API_KEY;
-
-const GROQ_API_URL = "ht" + "tps://api.groq.com/openai/v1/chat/completions";
-const GEMINI_BASE_URL = "ht" + "tps://generativelanguage.googleapis.com/v1beta/models/";
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -99,119 +97,77 @@ async function supabaseFetch(path, options = {}) {
   return text ? JSON.parse(text) : null;
 }
 
-async function callGroq(prompt, schema) {
-  if (!GROQ_KEY) throw new HttpError(502, "GROQ_API_KEY not configured on Vercel");
-  const models = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"];
-  let lastErr = "Groq request failed";
+async function callGemini({ model, prompt, schema, maxOutputTokens = 8192, task = "pyq-analysis" }) {
+  if (!ROUTER_API_SECRET) {
+    throw new HttpError(500, "ROUTER_API_SECRET is not configured on Vercel");
+  }
 
-  for (const m of models) {
-    const res = await fetchWithRetry(
-      GROQ_API_URL,
+  const systemPrompt = schema
+    ? `Return ONLY valid JSON strictly matching this schema: ${JSON.stringify(schema)}. Do not wrap in markdown fences or add extra commentary. Format all mathematical, physics, and chemistry formulas, Greek symbols, subscripts, superscripts, and fractions in standard LaTeX ($...$ inline, $$...$$ display).`
+    : "Return ONLY valid JSON with no markdown fences or extra text.";
+
+  const headers = {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${ROUTER_API_SECRET}`,
+  };
+
+  let res;
+  try {
+    res = await fetchWithRetry(
+      `${ROUTER_URL}/api/chat`,
       {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${GROQ_KEY}`,
-        },
+        headers,
         body: JSON.stringify({
-          model: m,
-          messages: [
-            {
-              role: "system",
-              content: `Return ONLY valid JSON matching this schema: ${JSON.stringify(schema)}. No markdown, no extra text.`,
-            },
-            { role: "user", content: prompt },
-          ],
-          response_format: { type: "json_object" },
+          prompt,
+          system: systemPrompt,
+          model: model || undefined,
           temperature: 0.2,
+          maxTokens: maxOutputTokens,
+          task,
+          needSearch: false,
         }),
       },
       2
     );
-
-    if (!res.ok) {
-      lastErr = `Groq ${res.status} (${m}): ${(await res.text()).slice(0, 200)}`;
-      if (res.status === 503 || res.status === 429 || res.status === 404) continue;
-      throw new HttpError(502, lastErr);
-    }
-
-    const json = await res.json();
-    const content = json.choices?.[0]?.message?.content;
-    if (!content) throw new HttpError(502, `Empty Groq response (${m})`);
-    return { data: parseModelJson(content), truncated: false };
+  } catch (err) {
+    console.error("Central router unreachable:", err?.message || err);
+    throw new HttpError(
+      503,
+      "The AI service is temporarily unavailable. Please wait a moment and try again."
+    );
   }
 
-  throw new HttpError(502, lastErr);
-}
-
-async function callGemini({ model, prompt, schema, maxOutputTokens = 8192, thinkingLevel = "low" }) {
-  if (!GEMINI_KEY && !GROQ_KEY) {
-    throw new HttpError(500, "Neither GEMINI_API_KEY nor GROQ_API_KEY is configured on Vercel");
+  if (res.status === 503 || res.status === 429) {
+    throw new HttpError(
+      503,
+      "The AI service is temporarily busy or unavailable (503). Please try again shortly."
+    );
   }
 
-  let lastError = "Gemini request failed";
-
-  if (GEMINI_KEY) {
-    const modelsToTry = [
-      ...new Set([
-        model || "gemini-flash-lite-latest",
-        "gemini-3.5-flash-lite",
-        "gemini-3.6-flash",
-        "gemini-flash-lite-latest",
-      ]),
-    ];
-
-    for (const m of modelsToTry) {
-      const url = `${GEMINI_BASE_URL}${m}:generateContent`;
-      const res = await fetchWithRetry(
-        url,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-goog-api-key": GEMINI_KEY,
-          },
-          body: JSON.stringify({
-            contents: [{ role: "user", parts: [{ text: prompt }] }],
-            generationConfig: {
-              responseMimeType: "application/json",
-              responseSchema: schema,
-              temperature: 0.2,
-              maxOutputTokens,
-              thinkingConfig: { thinkingLevel },
-            },
-          }),
-        },
-        2
-      );
-
-      if (!res.ok) {
-        lastError = `Gemini ${res.status} (${m}): ${(await res.text()).slice(0, 200)}`;
-        if (res.status === 503 || res.status === 429 || res.status === 404) continue;
-        throw new HttpError(502, lastError);
-      }
-
-      const json = await res.json();
-      const cand = json.candidates?.[0];
-      if (cand?.finishReason === "MAX_TOKENS") return { data: null, truncated: true };
-
-      const text = (cand?.content?.parts ?? [])
-        .filter((p) => !p.thought)
-        .map((p) => p.text ?? "")
-        .join("");
-      if (!text) {
-        throw new HttpError(502, `Empty Gemini response (finishReason=${cand?.finishReason})`);
-      }
-      return { data: parseModelJson(text), truncated: false };
-    }
+  if (res.status === 401) {
+    throw new HttpError(502, "Central router rejected authentication. Check ROUTER_API_SECRET on Vercel.");
   }
 
-  if (GROQ_KEY) {
-    console.warn(`Gemini unavailable (${lastError}), falling back to Groq...`);
-    return await callGroq(prompt, schema);
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new HttpError(
+      res.status >= 500 ? 503 : 502,
+      payload.error || `Central router error (${res.status}). Please try again.`
+    );
   }
 
-  throw new HttpError(502, lastError);
+  const content = payload.content;
+  if (!content) {
+    throw new HttpError(502, "Central router returned an empty AI response.");
+  }
+
+  return {
+    data: parseModelJson(content),
+    truncated: false,
+    providerUsed: payload.providerUsed || null,
+    modelUsed: payload.modelUsed || null,
+  };
 }
 
 // ---------- Schemas ----------
@@ -313,6 +269,123 @@ const ANSWERS_SCHEMA = {
   required: ["answers"],
 };
 
+const SYLLABUS_SCHEMA = {
+  type: "object",
+  properties: {
+    board: { type: "string" },
+    class_level: { type: "string" },
+    subject: { type: "string" },
+    chapters: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          unit_order: { type: "integer" },
+          unit_label: { type: "string" },
+          title: { type: "string" },
+          aliases: { type: "array", items: { type: "string" } },
+          keywords: { type: "array", items: { type: "string" } },
+        },
+        required: ["unit_order", "title"],
+      },
+    },
+  },
+  required: ["chapters"],
+};
+
+const CHAPTER_ANALYSIS_SCHEMA = {
+  type: "object",
+  properties: {
+    overview: { type: "string" },
+    weightage_summary: { type: "string" },
+    high_frequency_topics: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          topic: { type: "string" },
+          sub_topics: { type: "array", items: { type: "string" } },
+          weightage_note: { type: "string" },
+          frequency_label: { type: "string" },
+          typical_marks: { type: "string" },
+          detailed_analysis: { type: "string" },
+          common_traps: { type: "string" },
+        },
+        required: ["topic", "detailed_analysis"],
+      },
+    },
+    question_patterns: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          pattern_type: { type: "string" },
+          frequency_share: { type: "string" },
+          how_examiner_frames_it: { type: "string" },
+          scoring_tip: { type: "string" },
+        },
+        required: ["pattern_type", "how_examiner_frames_it"],
+      },
+    },
+    formulas_and_laws: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          name: { type: "string" },
+          latex_expression: { type: "string" },
+          variables_and_units: { type: "string" },
+          conditions_or_exceptions: { type: "string" },
+          exam_application: { type: "string" },
+        },
+        required: ["name", "latex_expression"],
+      },
+    },
+    named_reactions_or_principles: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          name: { type: "string" },
+          latex_equation_or_statement: { type: "string" },
+          reagents_or_conditions: { type: "string" },
+          exam_note: { type: "string" },
+        },
+        required: ["name", "latex_equation_or_statement"],
+      },
+    },
+    example_questions: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          label: { type: "string" },
+          marks: { type: "string" },
+          question_latex: { type: "string" },
+          approach_outline: { type: "string" },
+        },
+        required: ["question_latex", "approach_outline"],
+      },
+    },
+    study_strategy: {
+      type: "array",
+      items: { type: "string" },
+    },
+    examiner_pitfalls: {
+      type: "array",
+      items: { type: "string" },
+    },
+  },
+  required: ["overview", "high_frequency_topics", "question_patterns", "formulas_and_laws", "example_questions"],
+};
+
+function normalizeKey(str) {
+  return String(str || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+}
+
 // ---------- Route Handler ----------
 export default async function handler(req, res) {
   setCors(res);
@@ -367,7 +440,13 @@ export default async function handler(req, res) {
         throw new HttpError(400, "Missing paper text for extraction");
       }
 
-      const prompt = `Extract all exam paper metadata and every question accurately from this previous-year question paper (${paperName}). Preserve numerical values, formulas, units, and sub-parts.\n\n${paperText}`;
+      const prompt = `Extract all exam paper metadata and every question accurately from this previous-year question paper (${paperName}).
+Rules:
+- Put the ACTUAL official syllabus chapter/unit name in "chapter" (e.g., "Solutions", "Electrochemistry", "Biomolecules"), NEVER section headers like "Section A", "Section B", "Section C", "Section D", or "Section E". Put section headers in "section".
+- Preserve all numerical values, units, and sub-parts.
+- Format all mathematical/physics/chemistry formulas, equations, Greek symbols (e.g., $\\Omega$, $\\Lambda_m$, $\\Delta T_b$, $\\alpha$, $\\beta$), subscripts, superscripts, ions, and fractions using standard LaTeX ($...$ for inline, $$...$$ for display equations).
+
+${paperText}`;
 
       const result = await callGemini({
         model,
@@ -412,9 +491,9 @@ export default async function handler(req, res) {
 
       const prompt = `Analyze these ${subject || "exam"} previous-year questions and produce a DETAILED EXAM INTELLIGENCE REPORT:
 1. executive_summary: A concise 3-4 sentence overview of the exam pattern, highest-weightage units, and repeated trends.
-2. key_formulas_or_concepts: Top 8-12 most repeated formulas (for Physics/Maths) OR named reactions/reagents/key rules/exceptions (for Chemistry/Biology), with chapter, expression_or_rule, and frequency count.
+2. key_formulas_or_concepts: Top 8-12 most repeated formulas (for Physics/Maths) OR named reactions/reagents/key rules/exceptions (for Chemistry/Biology), with chapter, expression_or_rule, and frequency count. Format ALL formulas, chemical equations, Greek symbols ($\\Omega$, $\\Lambda_m$, $\\Delta$, $\\lambda$, etc.), subscripts, superscripts, and fractions in standard LaTeX ($...$ inline, $$...$$ display).
 3. student_tips: 5-7 specific, actionable exam preparation tips and high-ROI study order based strictly on these papers (where students lose marks, what to master first).
-4. clusters: Group repeated questions into high-yield topic clusters. Include specific sub_topics inside each cluster, frequency count, years_appeared, importance (High/Medium/Low), a short examiner_trap note, representative_question, and question_indices.
+4. clusters: Group repeated questions into high-yield topic clusters. Use OFFICIAL chapter/unit names (NEVER "Section A/B/C/D/E"). Include specific sub_topics inside each cluster, frequency count, years_appeared, importance (High/Medium/Low), a short examiner_trap note, representative_question (with LaTeX math/symbols using $...$), and question_indices.
 
 Questions:\n${JSON.stringify(compactQuestions)}`;
 
@@ -452,7 +531,7 @@ Questions:\n${JSON.stringify(compactQuestions)}`;
           // Table might not exist yet; continue without breaking
         }
 
-        const prompt = `Write a concise, accurate, step-by-step exam-ready solution and key points for this ${subject || "exam"} question.\n\nQuestion:\n${qText}`;
+        const prompt = `Write a concise, accurate, step-by-step exam-ready solution and key points for this ${subject || "exam"} question. Format ALL formulas, equations, chemical species, Greek symbols ($\\Omega$, $\\Lambda_m$, $\\Delta$, etc.), subscripts, superscripts, and fractions in standard LaTeX ($...$ inline, $$...$$ display).\n\nQuestion:\n${qText}`;
         const result = await callGemini({
           model,
           prompt,
@@ -482,7 +561,7 @@ Questions:\n${JSON.stringify(compactQuestions)}`;
         return res.status(200).json({ cached: false, ...(result.data || { answers: [] }) });
       }
 
-      const prompt = `Write concise, accurate, step-by-step exam-ready solutions and key points for these ${subject || "exam"} questions.\n\nQuestions:\n${JSON.stringify(questions)}`;
+      const prompt = `Write concise, accurate, step-by-step exam-ready solutions and key points for these ${subject || "exam"} questions. Format ALL formulas, equations, chemical species, Greek symbols ($\\Omega$, $\\Lambda_m$, $\\Delta$, etc.), subscripts, superscripts, and fractions in standard LaTeX ($...$ inline, $$...$$ display).\n\nQuestions:\n${JSON.stringify(questions)}`;
       const result = await callGemini({
         model,
         prompt,
@@ -492,6 +571,198 @@ Questions:\n${JSON.stringify(compactQuestions)}`;
       });
 
       return res.status(200).json(result.data);
+    }
+
+    // 4) OFFICIAL SYLLABUS / CHAPTER ORDER (cached permanently in Supabase public.pyq_syllabi)
+    if (action === "syllabus") {
+      const board = String(body.board || "CBSE").trim();
+      const classLevel = String(body.class_level || "Class 12").trim();
+      const subject = String(body.subject || "").trim();
+      const model = body.model;
+
+      if (!subject) {
+        throw new HttpError(400, "Missing subject for syllabus lookup");
+      }
+
+      const syllabusKey = `${normalizeKey(board)}::${normalizeKey(classLevel)}::${normalizeKey(subject)}`;
+
+      try {
+        const cached = await supabaseFetch(
+          `/rest/v1/pyq_syllabi?syllabus_key=eq.${encodeURIComponent(syllabusKey)}&select=board,class_level,subject,chapters`
+        );
+        if (cached && cached.length > 0 && Array.isArray(cached[0].chapters) && cached[0].chapters.length > 0) {
+          return res.status(200).json({
+            cached: true,
+            board: cached[0].board,
+            class_level: cached[0].class_level,
+            subject: cached[0].subject,
+            chapters: cached[0].chapters,
+          });
+        }
+      } catch {
+        // Table might not exist yet; continue without breaking
+      }
+
+      const prompt = `Return the official, authoritative syllabus chapter/unit list in official textbook order for:
+- Board/Exam: ${board}
+- Class/Level: ${classLevel}
+- Subject: ${subject}
+
+For example, for CBSE Class 12 Chemistry, list the 10 current NCERT units in order from Unit 1 (Solutions) through Unit 10 (Biomolecules).
+For each chapter provide:
+- unit_order (1, 2, 3...)
+- unit_label (e.g., "Unit 1")
+- title (exact official chapter name)
+- aliases (alternate common spellings/abbreviations used in PYQs)
+- keywords (10-15 distinctive technical terms, formulas, named reactions, or concepts uniquely associated with this chapter so questions can be accurately mapped).`;
+
+      const result = await callGemini({
+        model,
+        prompt,
+        schema: SYLLABUS_SCHEMA,
+        maxOutputTokens: 4096,
+        thinkingLevel: "low",
+      });
+
+      const chapters = (result.data?.chapters || []).sort(
+        (a, b) => (Number(a.unit_order) || 999) - (Number(b.unit_order) || 999)
+      );
+
+      if (chapters.length > 0) {
+        try {
+          await supabaseFetch(`/rest/v1/pyq_syllabi?on_conflict=syllabus_key`, {
+            method: "POST",
+            headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+            body: JSON.stringify({
+              board,
+              class_level: classLevel,
+              subject,
+              chapters,
+              source: "ai_generated",
+            }),
+          });
+        } catch {
+          // Non-blocking if pyq_syllabi table is not created yet
+        }
+      }
+
+      return res.status(200).json({
+        cached: false,
+        board,
+        class_level: classLevel,
+        subject,
+        chapters,
+      });
+    }
+
+    // 5) DEEP CHAPTER-BY-CHAPTER ANALYSIS (cached in Supabase public.pyq_chapter_analyses)
+    if (action === "chapter_analysis") {
+      const board = String(body.board || "CBSE").trim();
+      const classLevel = String(body.class_level || "Class 12").trim();
+      const subject = String(body.subject || "Subject").trim();
+      const chapterTitle = String(body.chapter_title || "").trim();
+      const unitOrder = Number(body.unit_order) || 999;
+      const papersSignature = String(body.papers_signature || "default").trim();
+      const questions = Array.isArray(body.questions) ? body.questions : [];
+      const model = body.model;
+
+      if (!chapterTitle) {
+        throw new HttpError(400, "Missing chapter_title for chapter_analysis");
+      }
+
+      const chapterKey = normalizeKey(chapterTitle);
+
+      try {
+        const cached = await supabaseFetch(
+          `/rest/v1/pyq_chapter_analyses?board=eq.${encodeURIComponent(board)}&class_level=eq.${encodeURIComponent(classLevel)}&subject=eq.${encodeURIComponent(subject)}&chapter_key=eq.${encodeURIComponent(chapterKey)}&papers_signature=eq.${encodeURIComponent(papersSignature)}&select=analysis_json,question_count,total_marks`
+        );
+        if (cached && cached.length > 0 && cached[0].analysis_json && Object.keys(cached[0].analysis_json).length > 0) {
+          return res.status(200).json({
+            cached: true,
+            chapter_title: chapterTitle,
+            unit_order: unitOrder,
+            analysis: cached[0].analysis_json,
+          });
+        }
+      } catch {
+        // Table might not exist yet; continue without breaking
+      }
+
+      const compactQs = questions.slice(0, 60).map((q) => ({
+        m: Number(q.marks) || 0,
+        y: q.year || "",
+        t: String(q.text || "").slice(0, 220),
+      }));
+
+      const totalMarks = questions.reduce((acc, q) => acc + (Number(q.marks) || 0), 0);
+
+      const prompt = `You are an expert ${board} ${classLevel} ${subject} examiner and textbook author.
+Produce a DEEP, COMPREHENSIVE, PRINT-READY Chapter Analysis for:
+**Unit ${unitOrder !== 999 ? unitOrder : ""}: ${chapterTitle}** (${board} ${classLevel} ${subject})
+
+Target depth: Rich, detailed, structured study guide (~3 to 6 printed pages of high-signal analysis—NOT a tiny summary, NOT bloated filler).
+
+Based on the syllabus and the ${questions.length} extracted PYQ questions below (totaling ~${totalMarks} marks across uploaded papers):
+1. **overview**: Thorough 2–3 paragraph analysis of the unit's conceptual core, exam role, and historical trend.
+2. **weightage_summary**: Clear marks distribution summary across 1m/2m/3m/4m/5m sections.
+3. **high_frequency_topics**: 5–8 specific topics/sub-topics in this chapter. For each, give sub_topics, weightage_note, frequency_label (e.g., "Very High / Appears Every Year"), typical_marks (e.g., "2–3m numerical / 5m long"), detailed_analysis (thorough paragraph explaining exactly what examiners test and how to answer for full marks), and common_traps.
+4. **question_patterns**: Break down the question types (Conceptual, Numerical, Derivation, Reasoning, Direct Definition, Assertion-Reason, Case-Based). Include frequency_share, how_examiner_frames_it, and scoring_tip.
+5. **formulas_and_laws**: Complete, accurate list of 6–12 important formulas, laws, and mathematical relationships for this chapter.
+   - CRITICAL LaTeX RULE: Write ALL formulas, equations, chemical species, Greek symbols (e.g., $\\Omega$, $\\Lambda_m$, $\\kappa$, $\\Delta T_b$, $\\alpha$, $\\varepsilon^\\circ$, $\\pi$), subscripts ($H_2O$, $E^\\circ_{cell}$), superscripts ($10^{-3}$, $x^2$), and fractions ($\\frac{a}{b}$) in strict LaTeX ($...$ for inline, $$...$$ for display).
+   - Provide variables_and_units, conditions_or_exceptions, and exam_application.
+6. **named_reactions_or_principles**: 4–8 key named reactions, mechanisms, reagents, or core laws/principles with latex_equation_or_statement (in LaTeX), reagents_or_conditions, and exam_note.
+7. **example_questions**: Include STRICTLY 1 to 2 representative / familiar example questions for this chapter (do NOT dump all questions here—most questions belong in Tab 2). Include label, marks, question_latex (with LaTeX), and a clear step-by-step approach_outline.
+8. **study_strategy**: 5–6 high-ROI ordered steps to master this chapter.
+9. **examiner_pitfalls**: 4–6 exact mistakes where students lose marks (units, signs, missing conditions, wrong states, incomplete equations).
+
+Extracted PYQ Questions for this chapter (${compactQs.length} shown):
+${JSON.stringify(compactQs)}`;
+
+      const result = await callGemini({
+        model,
+        prompt,
+        schema: CHAPTER_ANALYSIS_SCHEMA,
+        maxOutputTokens: 8192,
+        thinkingLevel: "low",
+      });
+
+      const analysisData = result.data || {};
+      if (Array.isArray(analysisData.example_questions) && analysisData.example_questions.length > 2) {
+        analysisData.example_questions = analysisData.example_questions.slice(0, 2);
+      }
+
+      if (Object.keys(analysisData).length > 0) {
+        try {
+          await supabaseFetch(
+            `/rest/v1/pyq_chapter_analyses?on_conflict=board,class_level,subject,chapter_key,papers_signature`,
+            {
+              method: "POST",
+              headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+              body: JSON.stringify({
+                board,
+                class_level: classLevel,
+                subject,
+                chapter_key: chapterKey,
+                chapter_title: chapterTitle,
+                unit_order: unitOrder,
+                papers_signature: papersSignature,
+                analysis_json: analysisData,
+                question_count: questions.length,
+                total_marks: totalMarks,
+              }),
+            }
+          );
+        } catch {
+          // Non-blocking if pyq_chapter_analyses table is not created yet
+        }
+      }
+
+      return res.status(200).json({
+        cached: false,
+        chapter_title: chapterTitle,
+        unit_order: unitOrder,
+        analysis: analysisData,
+      });
     }
 
     throw new HttpError(400, `Unknown action: ${action}`);
