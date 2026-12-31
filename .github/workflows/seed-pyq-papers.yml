@@ -1,0 +1,82 @@
+name: Seed & Ingest PYQ Papers
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "What to run"
+        required: true
+        default: "seed_and_ingest"
+        type: choice
+        options:
+          - seed_and_ingest
+          - seed_only
+          - ingest_only
+      subject:
+        description: "Optional subject filter (e.g. Chemistry)"
+        required: false
+        default: ""
+        type: string
+      year:
+        description: "Optional year filter (e.g. 2024)"
+        required: false
+        default: ""
+        type: string
+      limit:
+        description: "Max catalog rows to download in one run"
+        required: false
+        default: "30"
+        type: string
+      dry_run:
+        description: "Preview only without uploading or modifying DB"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
+      retry_all:
+        description: "Retry manual_needed and failed rows too"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
+
+jobs:
+  seed-and-ingest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Seed CBSE catalog links into pyq_catalog
+        if: inputs.mode == 'seed_only' || inputs.mode == 'seed_and_ingest'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          DRY_RUN: ${{ inputs.dry_run == 'true' && '1' || '0' }}
+        run: node scripts/seed-cbse-catalog.js
+
+      - name: Download, validate, and upload PDFs to Supabase Storage
+        if: inputs.mode == 'ingest_only' || inputs.mode == 'seed_and_ingest'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          DRY_RUN: ${{ inputs.dry_run == 'true' && '1' || '0' }}
+          RETRY_ALL: ${{ inputs.retry_all == 'true' && '1' || '0' }}
+          LIMIT: ${{ inputs.limit }}
+          SUBJECT: ${{ inputs.subject }}
+          YEAR: ${{ inputs.year }}
+        run: node scripts/ingest-to-supabase.js

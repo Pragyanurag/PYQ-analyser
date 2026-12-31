@@ -4,9 +4,11 @@
   "private": true,
   "description": "Universal PYQ Analyzer & PDF Vault connected to the central AI/search router.",
   "scripts": {
-    "seed:cbse": "node scripts/seed-cbse-catalog.js"
+    "seed:cbse": "node scripts/seed-cbse-catalog.js",
+    "ingest:pyq": "node scripts/ingest-to-supabase.js"
   },
   "dependencies": {
-    "cheerio": "^1.0.0"
+    "cheerio": "^1.0.0",
+    "jszip": "^3.10.1"
   }
 }
