@@ -97,7 +97,7 @@ async function supabaseFetch(path, options = {}) {
   return text ? JSON.parse(text) : null;
 }
 
-async function callGemini({ model, prompt, schema, maxOutputTokens = 8192, task = "pyq-analysis" }) {
+async function callGemini({ model, prompt, schema, maxOutputTokens = 4096, task = "pyq-analysis", timeoutMs = 25000 }) {
   if (!ROUTER_API_SECRET) {
     throw new HttpError(500, "ROUTER_API_SECRET is not configured on Vercel");
   }
@@ -111,31 +111,39 @@ async function callGemini({ model, prompt, schema, maxOutputTokens = 8192, task 
     Authorization: `Bearer ${ROUTER_API_SECRET}`,
   };
 
+  const controller = new AbortController();
+  const timeoutHandle = setTimeout(() => controller.abort(), timeoutMs);
+
   let res;
   try {
-    res = await fetchWithRetry(
-      `${ROUTER_URL}/api/chat`,
-      {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          prompt,
-          system: systemPrompt,
-          model: model || undefined,
-          temperature: 0.2,
-          maxTokens: maxOutputTokens,
-          task,
-          needSearch: false,
-        }),
-      },
-      2
-    );
+    res = await fetch(`${ROUTER_URL}/api/chat`, {
+      method: "POST",
+      headers,
+      signal: controller.signal,
+      body: JSON.stringify({
+        prompt,
+        system: systemPrompt,
+        model: model || undefined,
+        temperature: 0.2,
+        maxTokens: maxOutputTokens,
+        task,
+        needSearch: false,
+      }),
+    });
   } catch (err) {
+    if (err?.name === "AbortError") {
+      throw new HttpError(
+        504,
+        `AI router timed out after ${Math.round(timeoutMs / 1000)}s for this chunk. Please retry or upload a smaller section.`
+      );
+    }
     console.error("Central router unreachable:", err?.message || err);
     throw new HttpError(
       503,
       "The AI service is temporarily unavailable. Please wait a moment and try again."
     );
+  } finally {
+    clearTimeout(timeoutHandle);
   }
 
   if (res.status === 503 || res.status === 429) {
@@ -522,13 +530,25 @@ export default async function handler(req, res) {
       return res.status(200).json(rows[0]);
     }
 
-    // 1) EXTRACT
+    // 1) EXTRACT (single chunk per invocation — browser drives chunking to avoid 504 timeouts)
     if (action === "extract") {
-      const { sha256_hash, filename, file_name, raw_text, text, extractedText, model } = body;
+      const {
+        sha256_hash,
+        filename,
+        file_name,
+        raw_text,
+        text,
+        extractedText,
+        model,
+        chunk_index,
+        chunk_total,
+        skip_cache,
+      } = body;
       const paperName = file_name || filename || "paper.pdf";
       const paperText = raw_text || text || extractedText || "";
+      const isChunked = Boolean(skip_cache) || (Number(chunk_total) > 1);
 
-      if (sha256_hash) {
+      if (!isChunked && sha256_hash) {
         const cached = await supabaseFetch(
           `/rest/v1/cached_papers?sha256_hash=eq.${encodeURIComponent(sha256_hash)}&select=extracted_json`
         );
@@ -541,41 +561,34 @@ export default async function handler(req, res) {
         throw new HttpError(400, "Missing paper text for extraction");
       }
 
-      const chunks = splitPaperIntoChunks(paperText, 5500);
-      const chunkResults = [];
+      const partLabel =
+        isChunked && chunk_index !== undefined && chunk_total
+          ? `part ${Number(chunk_index) + 1} of ${Number(chunk_total)} of `
+          : "";
 
-      for (let i = 0; i < chunks.length; i++) {
-        const chunkPrompt = `Extract all exam paper metadata (if visible in this section) and every complete question accurately from part ${i + 1} of ${chunks.length} of this previous-year question paper (${paperName}).
+      const singlePrompt = `Extract all exam paper metadata (if visible in this section) and every complete question accurately from ${partLabel}this previous-year question paper (${paperName}).
 Rules:
 - Put the ACTUAL official syllabus chapter/unit name in "chapter" (e.g., "Solutions", "Electrochemistry", "Biomolecules"), NEVER section headers like "Section A", "Section B", "Section C", "Section D", or "Section E". Put section headers in "section".
 - Preserve all numerical values, units, and sub-parts.
 - Format all mathematical/physics/chemistry formulas, equations, Greek symbols (e.g., $\\Omega$, $\\Lambda_m$, $\\Delta T_b$, $\\alpha$, $\\beta$), subscripts, superscripts, ions, and fractions using standard LaTeX ($...$ for inline, $$...$$ for display equations).
 
-${chunks[i]}`;
+${paperText.slice(0, 6000)}`;
 
-        const chunkRes = await callGemini({
-          model,
-          prompt: chunkPrompt,
-          schema: EXTRACT_SCHEMA,
-          maxOutputTokens: 4096,
-          task: "pyq-extract",
-        });
+      const result = await callGemini({
+        model,
+        prompt: singlePrompt,
+        schema: EXTRACT_SCHEMA,
+        maxOutputTokens: 4096,
+        task: "pyq-extract",
+        timeoutMs: 25000,
+      });
 
-        if (chunkRes?.data) {
-          chunkResults.push(chunkRes.data);
-        }
-      }
-
-      if (chunkResults.length === 0) {
+      if (!result?.data) {
         throw new HttpError(502, "No extractable questions were returned from the central router.");
       }
 
-      const mergedData = chunks.length === 1
-        ? chunkResults[0]
-        : mergeExtractedResults(chunkResults);
-
-      if (sha256_hash && mergedData) {
-        const paper = mergedData.paper || {};
+      if (!isChunked && sha256_hash) {
+        const paper = result.data.paper || {};
         await supabaseFetch(`/rest/v1/cached_papers?on_conflict=sha256_hash`, {
           method: "POST",
           headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
@@ -584,12 +597,33 @@ ${chunks[i]}`;
             file_name: paperName || null,
             subject: paper.subject || null,
             exam_year: paper.exam_year || null,
-            extracted_json: mergedData,
+            extracted_json: result.data,
           }),
         });
       }
 
-      return res.status(200).json({ cached: false, chunks_processed: chunks.length, ...mergedData });
+      return res.status(200).json({ cached: false, ...result.data });
+    }
+
+    // 1b) SAVE MERGED PAPER (after frontend finishes sequential chunk extraction)
+    if (action === "save_paper") {
+      const { sha256_hash, file_name, filename, extracted_json } = body;
+      if (!sha256_hash || !extracted_json) {
+        throw new HttpError(400, "Missing sha256_hash or extracted_json for save_paper");
+      }
+      const paper = extracted_json.paper || {};
+      await supabaseFetch(`/rest/v1/cached_papers?on_conflict=sha256_hash`, {
+        method: "POST",
+        headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+        body: JSON.stringify({
+          sha256_hash,
+          file_name: file_name || filename || "paper.pdf",
+          subject: paper.subject || null,
+          exam_year: paper.exam_year || null,
+          extracted_json,
+        }),
+      });
+      return res.status(200).json({ ok: true, saved: true });
     }
 
     // 2) CLUSTER + DETAILED REPORT (compact payload for Groq 8,000 TPM limit)

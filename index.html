@@ -1057,6 +1057,96 @@
     const aiLoadingText = document.getElementById('aiLoadingText');
     const resultsSection = document.getElementById('resultsSection');
 
+    function splitPaperTextIntoChunks(text, targetChunkSize = 4500) {
+      const cleaned = String(text || '').trim();
+      if (!cleaned) return [];
+      if (cleaned.length <= targetChunkSize + 500) return [cleaned];
+
+      const pageParts = cleaned.split(/(?=--- PAGE \d+ ---)/i).filter((p) => p.trim());
+      const chunks = [];
+
+      if (pageParts.length > 1) {
+        let current = '';
+        for (const part of pageParts) {
+          if (part.length > targetChunkSize + 500) {
+            if (current.trim()) {
+              chunks.push(current.trim());
+              current = '';
+            }
+            let pos = 0;
+            while (pos < part.length) {
+              let end = Math.min(pos + targetChunkSize, part.length);
+              if (end < part.length) {
+                const nl = part.lastIndexOf('\n', end);
+                const sp = part.lastIndexOf(' ', end);
+                if (nl > pos + targetChunkSize * 0.6) end = nl;
+                else if (sp > pos + targetChunkSize * 0.6) end = sp;
+              }
+              const slice = part.slice(pos, end).trim();
+              if (slice) chunks.push(slice);
+              pos = end;
+            }
+            continue;
+          }
+          if (current && current.length + part.length > targetChunkSize) {
+            chunks.push(current.trim());
+            current = part;
+          } else {
+            current = current ? `${current}\n${part}` : part;
+          }
+        }
+        if (current.trim()) chunks.push(current.trim());
+        return chunks;
+      }
+
+      let pos = 0;
+      while (pos < cleaned.length) {
+        let end = Math.min(pos + targetChunkSize, cleaned.length);
+        if (end < cleaned.length) {
+          const nl = cleaned.lastIndexOf('\n', end);
+          const sp = cleaned.lastIndexOf(' ', end);
+          if (nl > pos + targetChunkSize * 0.6) end = nl;
+          else if (sp > pos + targetChunkSize * 0.6) end = sp;
+        }
+        const slice = cleaned.slice(pos, end).trim();
+        if (slice) chunks.push(slice);
+        pos = end;
+      }
+      return chunks;
+    }
+
+    function mergePaperChunkResults(chunkResults, fallbackSubject = 'General') {
+      const mergedPaper = {
+        subject: fallbackSubject,
+        exam_year: null,
+        board_or_exam: '',
+        total_marks: null
+      };
+      const mergedQuestions = [];
+      const seenKeys = new Set();
+
+      for (const r of chunkResults) {
+        const p = r?.paper || {};
+        if (p.subject && (!mergedPaper.subject || mergedPaper.subject === fallbackSubject)) {
+          mergedPaper.subject = p.subject;
+        }
+        if (p.exam_year && !mergedPaper.exam_year) mergedPaper.exam_year = p.exam_year;
+        if (p.board_or_exam && !mergedPaper.board_or_exam) mergedPaper.board_or_exam = p.board_or_exam;
+        if (p.total_marks && !mergedPaper.total_marks) mergedPaper.total_marks = p.total_marks;
+
+        for (const q of (Array.isArray(r?.questions) ? r.questions : [])) {
+          const qText = String(q?.text || '').trim();
+          if (!qText) continue;
+          const key = `${String(q?.q_no || '').trim().toLowerCase()}::${qText.toLowerCase().replace(/\s+/g, ' ').slice(0, 70)}`;
+          if (seenKeys.has(key)) continue;
+          seenKeys.add(key);
+          mergedQuestions.push(q);
+        }
+      }
+
+      return { paper: mergedPaper, questions: mergedQuestions };
+    }
+
     runAnalysisBtn.addEventListener('click', async () => {
       const docs = await UniversalVault.getAllDocuments('PYQ');
       if (!docs.length) return;
@@ -1072,20 +1162,82 @@
 
         for (let i = 0; i < docs.length; i++) {
           const doc = docs[i];
-          aiLoadingText.textContent = `Checking Supabase cache / extracting paper ${i + 1}/${docs.length}: ${doc.fileName}...`;
+          aiLoadingText.textContent = `Checking Supabase cache for paper ${i + 1}/${docs.length}: ${doc.fileName}...`;
 
-          const res = await fetch(API_ENDPOINT, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              action: 'extract',
-              sha256_hash: doc.sha256,
-              file_name: doc.fileName,
-              raw_text: doc.extractedText || doc.text || doc.rawText || ''
-            })
-          });
-          const data = await safeParseJsonResponse(res);
-          if (!res.ok) throw new Error(data.error || `Extract failed on ${doc.fileName}`);
+          // 1. Check Supabase cache first (instant, zero AI call)
+          let data = null;
+          try {
+            const cacheRes = await fetch(API_ENDPOINT, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                action: 'get_paper',
+                sha256_hash: doc.sha256
+              })
+            });
+            if (cacheRes.ok) {
+              const cacheRow = await safeParseJsonResponse(cacheRes);
+              if (cacheRow?.extracted_json?.questions?.length) {
+                data = cacheRow.extracted_json;
+              }
+            }
+          } catch {
+            // Cache miss — proceed to frontend-chunked extraction
+          }
+
+          // 2. On cache miss, chunk PDF text in the browser (~4,500 chars/call) sequentially
+          if (!data) {
+            const fullText = doc.extractedText || doc.text || doc.rawText || '';
+            if (!fullText.trim()) {
+              throw new Error(`No extracted text found for ${doc.fileName}`);
+            }
+            const chunks = splitPaperTextIntoChunks(fullText, 4500);
+            const chunkResults = [];
+
+            for (let c = 0; c < chunks.length; c++) {
+              aiLoadingText.textContent = `Extracting ${doc.fileName} (paper ${i + 1}/${docs.length}) — chunk ${c + 1}/${chunks.length}...`;
+              const res = await fetch(API_ENDPOINT, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  action: 'extract',
+                  sha256_hash: doc.sha256,
+                  file_name: doc.fileName,
+                  chunk_index: c,
+                  chunk_total: chunks.length,
+                  skip_cache: chunks.length > 1,
+                  raw_text: chunks[c]
+                })
+              });
+              const chunkData = await safeParseJsonResponse(res);
+              if (!res.ok) throw new Error(chunkData.error || `Extract failed on ${doc.fileName} chunk ${c + 1}/${chunks.length}`);
+              chunkResults.push(chunkData);
+            }
+
+            data = chunks.length === 1
+              ? chunkResults[0]
+              : mergePaperChunkResults(chunkResults);
+
+            // 3. Persist merged result in Supabase cached_papers
+            if (chunks.length > 1 && data?.questions?.length) {
+              aiLoadingText.textContent = `Saving merged extraction (${data.questions.length} Qs) for ${doc.fileName}...`;
+              try {
+                const saveRes = await fetch(API_ENDPOINT, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    action: 'save_paper',
+                    sha256_hash: doc.sha256,
+                    file_name: doc.fileName,
+                    extracted_json: data
+                  })
+                });
+                await safeParseJsonResponse(saveRes);
+              } catch (saveErr) {
+                console.warn('Could not save merged paper cache:', saveErr.message);
+              }
+            }
+          }
 
           if (data.paper?.subject) detectedSubject = data.paper.subject;
           if (data.paper?.board_or_exam) detectedBoard = data.paper.board_or_exam;
